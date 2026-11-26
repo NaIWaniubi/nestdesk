@@ -3,6 +3,7 @@ mod fs_core;
 mod layer;
 mod radar;
 mod disk;
+mod ai;
 
 use fs_core::{Config, DeskItem, DupSet, IngestResult, Snapshot, SuggestPlan, UndoReport};
 use std::process::Command;
@@ -70,6 +71,22 @@ impl Default for RadarCfg {
     fn default() -> Self { Self { enabled: false, interval_min: 60, feeds: vec![], keywords: vec![] } }
 }
 
+/// AI 语义分类配置（OpenAI 兼容 API；密钥只存本机，不写日志）
+#[derive(Serialize, Deserialize, Clone)]
+struct AiCfg {
+    #[serde(default = "ai_default_base")]
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default = "ai_default_model")]
+    model: String,
+}
+fn ai_default_base() -> String { "http://127.0.0.1:3065".into() }
+fn ai_default_model() -> String { "gpt-4o-mini".into() }
+impl Default for AiCfg {
+    fn default() -> Self { Self { base_url: ai_default_base(), api_key: String::new(), model: ai_default_model() } }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct AppSettings {
     groups: Vec<GroupRule>,
@@ -81,6 +98,9 @@ struct AppSettings {
     /// 资讯雷达
     #[serde(default)]
     radar: RadarCfg,
+    /// AI 语义分类
+    #[serde(default)]
+    ai: AiCfg,
 }
 
 fn settings_path() -> PathBuf { data_dir().join("settings.json") }
@@ -91,7 +111,7 @@ fn settings_defaults() -> AppSettings {
         .collect();
     let alpha = [("shelf", 254u32), ("clock", 250), ("sysmon", 250), ("note", 250), ("todo", 250)]
         .iter().map(|(k, v)| (k.to_string(), *v)).collect();
-    AppSettings { groups, alpha, auto_watch: false, radar: RadarCfg::default() }
+    AppSettings { groups, alpha, auto_watch: false, radar: RadarCfg::default(), ai: AiCfg::default() }
 }
 
 static SETTINGS: OnceLock<RwLock<AppSettings>> = OnceLock::new();
@@ -239,17 +259,26 @@ struct SysInfo {
     battery: Option<Battery>,
     /// 系统盘（用户桌面所在卷）容量，v0.7
     disk: Option<disk::DriveSpace>,
+    /// 每逻辑核占用率 0..1（v0.9）
+    cores: Vec<f32>,
+    /// 网络速率 B/s（v0.9）
+    net_down: u64,
+    net_up: u64,
 }
 
 #[tauri::command]
 fn get_sysinfo() -> SysInfo {
     let (mem_total, mem_avail) = layer::memory().unwrap_or((0, 0));
+    let (net_down, net_up) = layer::net_rates();
     SysInfo {
         cpu: layer::cpu_usage(),
         mem_total,
         mem_used: mem_total.saturating_sub(mem_avail),
         battery: layer::battery().map(|(p, ac, ch)| Battery { percent: p, ac, charging: ch }),
         disk: disk::drive_space_of(&desktop_dir()),
+        cores: layer::cpu_cores(),
+        net_down,
+        net_up,
     }
 }
 
@@ -461,6 +490,145 @@ fn shelf_save_url(url: String) -> IngestResult {
     let s = current_settings();
     let groups: Vec<(String, Vec<String>)> = s.groups.iter().map(|g| (g.name.clone(), g.exts.clone())).collect();
     fs_core::save_url(&real_cfg(), &groups, &url)
+}
+
+// ---------- v0.9 资源管理器右键「整理到归巢」 ----------
+const CONTEXT_KEYS: [&str; 2] = [
+    r"Software\Classes\Directory\shell\NestDeskOrganize",
+    r"Software\Classes\*\shell\NestDeskOrganize",
+];
+
+#[tauri::command]
+fn context_get() -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    CONTEXT_KEYS.iter().all(|k| hkcu.open_subkey(k).is_ok())
+}
+
+#[tauri::command]
+fn context_set(on: bool) -> Result<bool, String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if !on {
+        for k in CONTEXT_KEYS {
+            // 不存在也算成功（幂等卸载）
+            match hkcu.delete_subkey_all(k) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("删除右键菜单失败: {e}")),
+            }
+        }
+        return Ok(false);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = exe.to_string_lossy().to_string();
+    let quoted = format!("\"{exe}\"");
+    for k in CONTEXT_KEYS {
+        let (key, _) = hkcu.create_subkey(k).map_err(|e| e.to_string())?;
+        key.set_value("", &"整理到归巢").map_err(|e| e.to_string())?;
+        key.set_value("Icon", &quoted).map_err(|e| e.to_string())?;
+        let cmd_path = format!(r"{k}\command");
+        let (cmd, _) = hkcu.create_subkey(&cmd_path).map_err(|e| e.to_string())?;
+        cmd.set_value("", &format!("{quoted} --organize \"%1\"")).map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+/// 右键菜单/命令行入口：不启 GUI，按扩展名归档并写 journal，然后弹原生结果框。
+pub fn organize_cli(paths: Vec<String>) {
+    init_settings();
+    if paths.is_empty() {
+        layer::message_box("没有收到要整理的文件或文件夹。", "归巢 NestDesk");
+        return;
+    }
+    let cfg = real_cfg();
+    let res = fs_core::ingest(&cfg, paths);
+    let msg = format!(
+        "归巢整理完成\n\n成功归档：{} 个\n失败：{} 个\n\n可打开归巢控制台 → 事务 → 一键复原。",
+        res.moved.len(), res.failed.len()
+    );
+    println!("{msg}");
+    layer::message_box(&msg, "归巢 NestDesk");
+}
+
+// ---------- v0.9 AI 语义分类 ----------
+#[tauri::command]
+fn ai_cfg() -> AiCfg {
+    current_settings().ai
+}
+
+#[tauri::command]
+fn ai_set(cfg: AiCfg) -> AiCfg {
+    init_settings();
+    let mut s = current_settings();
+    let mut clean = cfg;
+    clean.base_url = clean.base_url.trim().trim_end_matches('/').to_string();
+    clean.api_key = clean.api_key.trim().to_string();
+    clean.model = clean.model.trim().to_string();
+    if clean.model.is_empty() { clean.model = ai_default_model(); }
+    s.ai = clean.clone();
+    if let Some(r) = SETTINGS.get() { *r.write().unwrap_or_else(|e| e.into_inner()) = s; }
+    save_settings_file();
+    clean
+}
+
+#[tauri::command]
+fn ai_classify(names: Vec<String>) -> Result<Vec<ai::AiSuggestion>, String> {
+    init_settings();
+    let s = current_settings();
+    let cfg = real_cfg();
+    let groups: Vec<(String, Vec<String>)> = s.groups.iter().map(|g| (g.name.clone(), g.exts.clone())).collect();
+    // 只发送文件名与扩展名，不发送文件内容
+    let files: Vec<(String, String)> = fs_core::desk_items(&cfg, &groups)
+        .into_iter()
+        .filter(|d| !d.is_dir && (names.is_empty() || names.contains(&d.name)))
+        .map(|d| (d.path, d.name))
+        .collect();
+    ai::classify(&s.ai.base_url, &s.ai.api_key, &s.ai.model, &files)
+}
+
+#[tauri::command]
+fn ai_apply(suggestions: Vec<ai::AiSuggestion>) -> Result<IngestResult, String> {
+    init_settings();
+    if suggestions.is_empty() { return Err("没有可应用的建议".into()); }
+    // 把 AI 建议的新语义格并入分组表（扩展名为空，后续仍可手改）
+    let mut s = current_settings();
+    for sug in &suggestions {
+        let name = fs_core::safe_group(&sug.group);
+        if !s.groups.iter().any(|g| g.name == name) {
+            s.groups.push(GroupRule { name, exts: vec![] });
+        }
+    }
+    if let Some(r) = SETTINGS.get() { *r.write().unwrap_or_else(|e| e.into_inner()) = s.clone(); }
+    save_settings_file();
+    let assignments: Vec<(String, String)> = suggestions.into_iter()
+        .map(|s| (s.path, fs_core::safe_group(&s.group)))
+        .collect();
+    Ok(fs_core::ingest_assigned(&real_cfg(), &assignments))
+}
+
+// ---------- v0.9 归档周报 ----------
+#[tauri::command]
+fn weekly_report() -> fs_core::WeeklyReport {
+    fs_core::weekly_report(&real_cfg())
+}
+
+// ---------- v0.9 开机自启 ----------
+#[tauri::command]
+fn autostart_get(app: tauri::AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn autostart_set(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let mgr = app.autolaunch();
+    if on { mgr.enable() } else { mgr.disable() }
+        .map_err(|e| e.to_string())?;
+    Ok(on)
 }
 
 // ---------- v0.7 磁盘空间可视化 ----------
@@ -785,6 +953,10 @@ fn register_hotkeys(app: &tauri::AppHandle) {
 pub fn run() {
     init_settings();
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -814,7 +986,10 @@ pub fn run() {
             lunar_now, music_set, open_path, reveal_path, alpha_live,
             watcher_get, watcher_set, watcher_status, surfaces_toggle, surfaces_state,
             radar_cfg, radar_set, radar_items, radar_refresh, radar_builtin, radar_clear, radar_to_todo,
-            disk_scan, disk_drives, disk_root
+            disk_scan, disk_drives, disk_root,
+            autostart_get, autostart_set,
+            context_get, context_set,
+            ai_cfg, ai_set, ai_classify, ai_apply, weekly_report
         ])
         .setup(|app| {
             build_tray(app.handle())?;
@@ -1315,6 +1490,34 @@ fn selftest_body() {
     report("空间: 盘符容量可读且 used+free=total",
         drive.as_ref().map(|d| d.total > 0 && d.used + d.free == d.total).unwrap_or(false),
         format!("{:?}", drive.map(|d| (d.drive, d.total, d.free, d.pct as u64))));
+
+    // v0.9 回归 1：AI 指定分组归档 + 周报聚合（archive/undo）
+    let ai_file = alt.join("ai-semantics.pdf");
+    fs::write(&ai_file, b"AI-REPORT").unwrap();
+    let ai_path = ai_file.to_string_lossy().to_string();
+    let r_ai = fs_core::ingest_assigned(&cfg, &[(ai_path.clone(), "实习材料".into())]);
+    let assigned_ok = r_ai.moved.len() == 1 && r_ai.moved[0].group == "实习材料";
+    let wr0 = fs_core::weekly_report(&cfg);
+    let report_archive_ok = wr0.archived_files >= 1 && wr0.archived_bytes > 0
+        && wr0.groups.iter().any(|(g, c, b)| g == "实习材料" && *c == 1 && *b > 0);
+    let ur = fs_core::undo_last(&cfg);
+    let wr1 = fs_core::weekly_report(&cfg);
+    report("AI: 指定语义格归档 + 周报归档/复原计数",
+        assigned_ok && report_archive_ok && ur.restored == 1 && wr1.undo_files >= 1,
+        format!("assigned={assigned_ok} archived={} undo={}", wr0.archived_files, wr1.undo_files));
+
+    // v0.9 回归 2：OpenAI 响应解析（围栏 + 组名清洗）
+    let mock = r#"{"choices":[{"message":{"content":"```json\n[{\"name\":\"ai-semantics.pdf\",\"group\":\"实习材料\"}]\n```"}}]}"#;
+    let parsed = ai::parse_openai_response(mock, &[(ai_path.clone(), "ai-semantics.pdf".into())]).unwrap_or_default();
+    report("AI: OpenAI JSON 解析并保留语义格",
+        parsed.len() == 1 && parsed[0].group == "实习材料", format!("{parsed:?}"));
+
+    // v0.9 回归 3：每核 CPU / 网络速率数据面合法
+    let cores = layer::cpu_cores();
+    let (nd, nu) = layer::net_rates();
+    report("系统: 每核数量与数值合法、网络速率非负",
+        !cores.is_empty() && cores.iter().all(|v| *v >= 0.0 && *v <= 1.0),
+        format!("cores={} net=({}, {})", cores.len(), nd, nu));
 
     let pass = checks.iter().all(|c| c["ok"].as_bool().unwrap_or(false));
     println!("{}", serde_json::to_string_pretty(&serde_json::json!({"pass": pass, "checks": checks, "root": root})).unwrap());

@@ -1,6 +1,25 @@
 # 归巢 NestDesk
 
-Windows 桌面分区收纳 + 改装小组件 + **一键复原**（自用 MVP v0.8）
+Windows 桌面分区收纳 + 改装小组件 + **一键复原**（自用 MVP v0.9）
+
+## v0.9 新增：边缘折射 + 每核/网络 + 自启/右键 + AI 分类/周报
+
+- **玻璃边缘折射**：新增 SVG `feImage` + `feDisplacementMap` 位移图，只作用于玻璃高光层；
+  Chromium/WebView2 自动启用，其它内核静默降级。实测 computed filter = `url("#liquid-edge")`。
+- **每核 CPU + 网络速率**：`NtQuerySystemInformation` 读取 16 个逻辑核；`GetIfEntry` 按时间差算上下行。
+  实测 LAN 下载约 0.6 MB/s、上传约 36 MB/s。Sysmon 新增每核热力条和网络双 sparkline。
+- **开机自启**：控制台「更多」开关，写 HKCU Run；实测开启→读取→关闭→读取状态正确。
+- **资源管理器右键「整理到归巢」**：文件/文件夹右键调用 `nestdesk.exe --organize "%1"`，无 GUI 归档后弹结果；
+  实测注册→读取→卸载幂等。菜单可在控制台随时移除。
+- **AI 语义分类**：OpenAI 兼容 `/chat/completions`，只发送文件名；严格 JSON 解析 + 组名清洗 + 路径白名单；
+  本地 mock 服务端到端返回「测试材料」建议成功。密钥仅存本机，不写日志。
+- **归档周报**：独立 `history.jsonl` 记录 archive/download/dup/undo；近 7 天归档数/字节/Top 分组/复原数/重复清理节省；
+  实测 1 个 16KB 文件归档→复原后周报两项均为 1。支持导出 Markdown。
+- **selftest 31/31**（新增 AI 指定分组+周报、OpenAI 解析、每核/网络数据面）。
+
+### 与 WIN MAC 的全面对比
+见 [RESEARCH-competitive.md](RESEARCH-competitive.md)。WIN MAC 是 MIT 的 macOS 风格 Dock/menu bar，强在真实 WGC 玻璃与 Shell 体验；
+NestDesk 强在真实文件归档、事务复原、自动监听、查重、treemap、雷达、AI 分类和周报。两者互补而非直接替代。
 
 ## v0.8 新增：液态玻璃材质（Liquid Glass）
 
@@ -138,7 +157,7 @@ npm run tauri build    # 发布 exe
 ```bash
 cargo run --bin nestdesk-app --manifest-path src-tauri/Cargo.toml -- --selftest
 ```
-覆盖 **28 项**断言：批量归档、7 类扩展名分类（含大写/未知/中文文件名）、跨批同名冲突 (2) 后缀、
+覆盖 **31 项**断言：批量归档、7 类扩展名分类（含大写/未知/中文文件名）、跨批同名冲突 (2) 后缀、
 已删文件的 missing 报告、全部复原字节级一致、幂等重复复原、undo_last 批次粒度、
 智能推荐、勾选批次复原、查重归档可复原、URL 下载 undo 撤销下载、YAML 导出→导入往返、
 YAML 拒绝路径穿越组名、批次分组显示真实组名、

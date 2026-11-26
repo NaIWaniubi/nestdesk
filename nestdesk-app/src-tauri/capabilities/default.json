@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "NestDesk 控制台（settings 窗口）：全部应用命令",
   "windows": ["settings"],
-  "permissions": ["core:default", "default"]
+  "permissions": ["core:default", "default", "autostart:default"]
 }

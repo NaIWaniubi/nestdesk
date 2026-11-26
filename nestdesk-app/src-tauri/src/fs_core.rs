@@ -215,6 +215,96 @@ pub fn read_entries(cfg: &Config) -> Vec<Entry> {
     data.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
+// ---------- 周报事件（独立于 journal：撤销后仍保留历史） ----------
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct HistEvent {
+    pub ts: u64,
+    pub kind: String,
+    pub count: usize,
+    pub bytes: u64,
+    pub group: String,
+}
+
+fn history_path(cfg: &Config) -> PathBuf {
+    cfg.journal.with_file_name("history.jsonl")
+}
+
+fn append_history(cfg: &Config, events: &[HistEvent]) {
+    use std::io::Write;
+    if events.is_empty() { return; }
+    let path = history_path(cfg);
+    if let Some(p) = path.parent() { let _ = std::fs::create_dir_all(p); }
+    let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) else { return };
+    for e in events {
+        if let Ok(line) = serde_json::to_string(e) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+fn read_history(cfg: &Config) -> Vec<HistEvent> {
+    let Ok(data) = std::fs::read_to_string(history_path(cfg)) else { return Vec::new() };
+    data.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+fn file_size(p: &Path) -> u64 {
+    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct WeeklyReport {
+    pub since_ms: u64,
+    pub archived_files: usize,
+    pub archived_bytes: u64,
+    pub undo_files: usize,
+    pub undo_bytes: u64,
+    pub dup_saved_bytes: u64,
+    pub groups: Vec<(String, usize, u64)>,
+    pub daily: Vec<(u64, usize, u64)>,
+}
+
+/// 近 7 天归档周报：归档数/字节/Top 分组/重复清理节省/复原数。
+pub fn weekly_report(cfg: &Config) -> WeeklyReport {
+    let now = now_ms();
+    let since = now.saturating_sub(7 * 86_400_000);
+    let mut groups: HashMap<String, (usize, u64)> = HashMap::new();
+    let mut daily: std::collections::BTreeMap<u64, (usize, u64)> = std::collections::BTreeMap::new();
+    let mut archived_files = 0usize;
+    let mut archived_bytes = 0u64;
+    let mut undo_files = 0usize;
+    let mut undo_bytes = 0u64;
+    let mut dup_saved_bytes = 0u64;
+    for e in read_history(cfg) {
+        if e.ts < since { continue; }
+        let day = e.ts / 86_400_000;
+        match e.kind.as_str() {
+            "archive" | "download" | "dup" => {
+                archived_files += e.count;
+                archived_bytes += e.bytes;
+                let g = groups.entry(e.group.clone()).or_insert((0, 0));
+                g.0 += e.count;
+                g.1 += e.bytes;
+                let d = daily.entry(day).or_insert((0, 0));
+                d.0 += e.count;
+                d.1 += e.bytes;
+                if e.kind == "dup" {
+                    dup_saved_bytes += e.bytes;
+                }
+            }
+            "undo" => {
+                undo_files += e.count;
+                undo_bytes += e.bytes;
+            }
+            _ => {}
+        }
+    }
+    let mut groups: Vec<(String, usize, u64)> = groups.into_iter()
+        .map(|(g, (c, b))| (g, c, b)).collect();
+    groups.sort_by(|a, b| b.2.cmp(&a.2));
+    let daily = daily.into_iter().map(|(d, (c, b))| (d, c, b)).collect();
+    WeeklyReport { since_ms: since, archived_files, archived_bytes, undo_files, undo_bytes, dup_saved_bytes, groups, daily }
+}
+
 fn append_entries(cfg: &Config, entries: &[Entry]) -> std::io::Result<()> {
     let _g = journal_guard();
     use std::io::Write;
@@ -328,11 +418,26 @@ pub fn save_url(cfg: &Config, groups: &[(String, Vec<String>)], url: &str) -> In
         });
         return IngestResult { batch, moved, failed };
     }
-    moved.push(Moved { old: url.to_string(), new, group });
+    moved.push(Moved { old: url.to_string(), new, group: group.clone() });
+    append_history(cfg, &[HistEvent {
+        ts: now_ms(), kind: "download".into(), count: 1,
+        bytes: file_size(&dest), group,
+    }]);
     IngestResult { batch, moved, failed }
 }
 
 pub fn ingest(cfg: &Config, paths: Vec<String>) -> IngestResult {
+    ingest_impl(cfg, paths, None)
+}
+
+/// 按调用方指定的目标分组归档（AI 语义分类建议经用户确认后走这里）。
+pub fn ingest_assigned(cfg: &Config, assignments: &[(String, String)]) -> IngestResult {
+    let forced: HashMap<String, String> = assignments.iter().map(|(p, g)| (p.clone(), safe_group(g))).collect();
+    let paths: Vec<String> = assignments.iter().map(|(p, _)| p.clone()).collect();
+    ingest_impl(cfg, paths, Some(&forced))
+}
+
+fn ingest_impl(cfg: &Config, paths: Vec<String>, forced: Option<&HashMap<String, String>>) -> IngestResult {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let batch = format!("{}-{}", now_ms(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let mut moved = Vec::new();
@@ -353,7 +458,9 @@ pub fn ingest(cfg: &Config, paths: Vec<String>) -> IngestResult {
             continue;
         }
         let groups = cfg.groups.clone().unwrap_or_else(default_groups);
-        let g = group_resolve(&src, &groups);
+        // AI 指定分组优先；否则按扩展名规则
+        let g = forced.and_then(|m| m.get(&p).cloned())
+            .unwrap_or_else(|| group_resolve(&src, &groups));
         let dest = unique_dest(&cfg.inbox_root.join(safe_group(&g)), &name);
         match move_any(&src, &dest) {
             Ok(()) => {
@@ -367,6 +474,16 @@ pub fn ingest(cfg: &Config, paths: Vec<String>) -> IngestResult {
     if !entries.is_empty() {
         let _ = append_entries(cfg, &entries);
     }
+    // 周报事件：按组记录真实落点大小
+    let mut hist: HashMap<String, HistEvent> = HashMap::new();
+    for m in &moved {
+        let e = hist.entry(m.group.clone()).or_insert_with(|| HistEvent {
+            ts: now_ms(), kind: "archive".into(), count: 0, bytes: 0, group: m.group.clone(),
+        });
+        e.count += 1;
+        e.bytes += file_size(Path::new(&m.new));
+    }
+    append_history(cfg, &hist.into_values().collect::<Vec<_>>());
     IngestResult { batch, moved, failed }
 }
 
@@ -385,6 +502,7 @@ pub fn collect_desktop(cfg: &Config) -> IngestResult {
 fn undo_entries(cfg: &Config, sel: Vec<Entry>, total: Vec<Entry>) -> UndoReport {
     let mut restored = 0usize;
     let mut renamed = 0usize;
+    let mut restored_bytes = 0u64;
     let mut missing = Vec::new();
     let sel_batches: HashSet<String> = sel.iter().map(|e| e.batch.clone()).collect();
     for e in sel.iter().rev() {
@@ -395,9 +513,10 @@ fn undo_entries(cfg: &Config, sel: Vec<Entry>, total: Vec<Entry>) -> UndoReport 
         }
         // URL 下载条目：没有「原本地路径」，复原 = 撤销下载（删除落点）
         if e.old.starts_with("@url|") {
+            let bytes = file_size(new_p);
             let r = if new_p.is_dir() { std::fs::remove_dir_all(new_p) } else { std::fs::remove_file(new_p) };
             match r {
-                Ok(()) => restored += 1,
+                Ok(()) => { restored += 1; restored_bytes += bytes; }
                 Err(_) => missing.push(e.new.clone()),
             }
             continue;
@@ -415,11 +534,12 @@ fn undo_entries(cfg: &Config, sel: Vec<Entry>, total: Vec<Entry>) -> UndoReport 
                 i += 1;
             };
             match move_any(new_p, &cand) {
-                Ok(()) => { renamed += 1; restored += 1; }
+                Ok(()) => { renamed += 1; restored += 1; restored_bytes += file_size(&cand); }
                 Err(_) => missing.push(e.new.clone()),
             }
         } else if move_any(new_p, old_p).is_ok() {
             restored += 1;
+            restored_bytes += file_size(old_p);
         } else {
             missing.push(e.new.clone());
         }
@@ -444,6 +564,12 @@ fn undo_entries(cfg: &Config, sel: Vec<Entry>, total: Vec<Entry>) -> UndoReport 
         }
     }
     let left: HashSet<String> = keep.iter().map(|e| e.batch.clone()).collect();
+    if restored > 0 {
+        append_history(cfg, &[HistEvent {
+            ts: now_ms(), kind: "undo".into(), count: restored,
+            bytes: restored_bytes, group: "复原".into(),
+        }]);
+    }
     UndoReport { restored, renamed, missing, batches_left: left.len() }
 }
 
@@ -849,6 +975,15 @@ pub fn archive_dups(cfg: &Config, sets: &[DupSet], keep_newest: bool) -> IngestR
     if !entries.is_empty() {
         let _ = append_entries(cfg, &entries);
     }
+    let mut hist: HashMap<String, HistEvent> = HashMap::new();
+    for m in &moved {
+        let e = hist.entry(m.group.clone()).or_insert_with(|| HistEvent {
+            ts: now_ms(), kind: "dup".into(), count: 0, bytes: 0, group: m.group.clone(),
+        });
+        e.count += 1;
+        e.bytes += file_size(Path::new(&m.new));
+    }
+    append_history(cfg, &hist.into_values().collect::<Vec<_>>());
     IngestResult { batch, moved, failed }
 }
 

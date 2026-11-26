@@ -49,4 +49,13 @@ permissions = [
   "allow-disk-scan",
   "allow-disk-drives",
   "allow-disk-root",
+  "allow-autostart-get",
+  "allow-autostart-set",
+  "allow-context-get",
+  "allow-context-set",
+  "allow-ai-cfg",
+  "allow-ai-set",
+  "allow-ai-classify",
+  "allow-ai-apply",
+  "allow-weekly-report",
 ]

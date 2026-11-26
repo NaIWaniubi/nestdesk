@@ -107,7 +107,12 @@
   皮肤 6→8，液态玻璃设为默认；玻璃皮肤下按钮与进度条同步玻璃化。
   像素验收：浅色 meanLum 233.2/sd 41.6、深色 158.6/sd 70.9；文字对比 ≈13:1。
   边界：桌面分层窗口无法对壁纸做真实 backdrop 采样，故为「自足玻璃」而非折射实景。
-- ⏳ 待办：开机自启、年龄/大小规则、天气倒计时、剪贴板历史、右键菜单 shell 集成、AI 语义分类、归档周报、每核 CPU、网络速率。
+- ✅ v0.9（2026-11-27）：**玻璃边缘折射 + 每核 CPU/网络速率 + 开机自启 + 右键整理 + AI 语义分类 + 归档周报**。
+  SVG feDisplacementMap 仅作用于玻璃高光层并支持降级；NtQuerySystemInformation 每核、GetIfEntry 网络速率；
+  autostart 插件 + HKCU Run；winreg 右键菜单 + --organize CLI；OpenAI 兼容 API 语义分类（严格 JSON/组名/路径校验）；
+  history.jsonl 周报聚合。**selftest 31/31**；AI 单测 4/4；真机网络速率、自启/右键、AI mock、周报均通过。
+  竞品对比（含 WinMac/Fences/Nimi Places/DropIt/WinDirStat/btop 等）见 RESEARCH-competitive.md。
+- ⏳ 待办：年龄/大小规则、天气倒计时、剪贴板历史、Dock/Spotlight/Control Center、WGC 真实背景玻璃。
 - ✅ v0.6（2026-11-26）：**桌面自动归档（opt-in）+ 托盘/全局快捷键 + 资讯雷达**。
   监听改为 `WatchState{baseline,pending}`：基线文件永不自动搬走（初版曾把 354 个历史文件全部搬走，
   已 journal 复原 354/354 并新增 `--undo-all-offline` 救援入口，记录见 PLAN-v0.6.md §4）；

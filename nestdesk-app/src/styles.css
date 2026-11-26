@@ -107,6 +107,10 @@ html, body, #root { background: transparent; margin: 0; height: 100%; }
   /* 液态：缓慢漂移的焦散高光（低幅度，避免廉价感） */
   animation: liquid-drift 14s ease-in-out infinite alternate;
 }
+/* v0.9：边缘折射位移（只作用于玻璃高光层，文字不参与滤镜） */
+html[data-refraction="on"][data-theme^="glass"] .card::before {
+  filter: url(#liquid-edge);
+}
 @keyframes liquid-drift {
   from { background-position: 50% -22%, 0 0, -12% 112%, 112% -12%; }
   to   { background-position: 50% -14%, 0 0, -6% 104%, 106% -6%; }

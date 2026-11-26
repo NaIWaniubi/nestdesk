@@ -49,6 +49,15 @@ fn main() {
             "disk_scan",
             "disk_drives",
             "disk_root",
+            "autostart_get",
+            "autostart_set",
+            "context_get",
+            "context_set",
+            "ai_cfg",
+            "ai_set",
+            "ai_classify",
+            "ai_apply",
+            "weekly_report",
         ])),
     )
     .expect("failed to run tauri-build");

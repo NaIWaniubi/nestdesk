@@ -74,6 +74,9 @@ interface SysInfo {
   cpu: number; mem_total: number; mem_used: number;
   battery: { percent: number; ac: boolean; charging: boolean } | null;
   disk: { drive: string; total: number; free: number; used: number; pct: number } | null;
+  cores: number[];
+  net_down: number;
+  net_up: number;
 }
 
 /// 60 点历史 → SVG sparkline（渐变填充 + 发光描边）
@@ -121,10 +124,18 @@ function Ring({ pct, label, sub, color }: { pct: number; label: string; sub: str
   );
 }
 
+function fmtRate(bytesPerSec: number): string {
+  if (bytesPerSec < 1024) return `${Math.round(bytesPerSec)} B/s`;
+  if (bytesPerSec < 1048576) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+  return `${(bytesPerSec / 1048576).toFixed(1)} MB/s`;
+}
+
 function Sysmon() {
   const [info, setInfo] = useState<SysInfo | null>(null);
   const [cpuHist, setCpuHist] = useState<number[]>([]);
   const [memHist, setMemHist] = useState<number[]>([]);
+  const [netDownHist, setNetDownHist] = useState<number[]>([]);
+  const [netUpHist, setNetUpHist] = useState<number[]>([]);
   const [, cycle] = useTheme();
   useEffect(() => {
     let alive = true;
@@ -136,6 +147,8 @@ function Sysmon() {
       const mem = s.mem_total ? (s.mem_used / s.mem_total) * 100 : 0;
       setCpuHist((h) => [...h, cpu].slice(-60));
       setMemHist((h) => [...h, mem].slice(-60));
+      setNetDownHist((h) => [...h, s.net_down].slice(-60));
+      setNetUpHist((h) => [...h, s.net_up].slice(-60));
     }).catch(() => {});
     tick();
     const t = setInterval(tick, 2000);
@@ -147,28 +160,44 @@ function Sysmon() {
   const dsk = info?.disk;
   const cpuColor = cpu > 85 ? "#f97362" : cpu > 60 ? "#f5a524" : "var(--accent)";
   const memColor = mem > 88 ? "#f97362" : mem > 70 ? "#f5a524" : "#56c596";
+  const netMax = Math.max(1024, ...netDownHist, ...netUpHist) * 1.1;
   return (
     <div className="card grab">
       <div className="head"><b>系统</b><span className="sp" />
         <span className="badge nodrag" onClick={cycle} title="换肤">◐</span>
       </div>
-      <div className="mon-rows" style={{ gap: 7 }}>
+      <div className="mon-rows" style={{ gap: 6 }}>
         <div className="mon-row">
           <div className="lbl"><span>CPU</span><span style={{ color: cpuColor }}>{cpu}%</span></div>
           <Spark data={cpuHist} color={cpuColor} />
+          {/* 每核热力条 */}
+          <div style={{ display: "flex", gap: 1, height: 8, marginTop: 2 }}>
+            {(info?.cores ?? []).map((v, i) => (
+              <i key={i} title={`核心 ${i + 1}: ${Math.round(v * 100)}%`}
+                style={{ flex: 1, minWidth: 1, height: "100%", borderRadius: 1,
+                  background: v > 0.85 ? "#f97362" : v > 0.55 ? "#f5a524" : `color-mix(in srgb, var(--accent) ${Math.round(v * 100)}%, transparent)` }} />
+            ))}
+          </div>
         </div>
         <div className="mon-row">
           <div className="lbl"><span>内存</span><span style={{ color: memColor }}>{info ? fmtBytes(info.mem_used) : "--"} · {mem}%</span></div>
           <Spark data={memHist} color={memColor} />
         </div>
-        <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 2 }}>
+        <div className="mon-row">
+          <div className="lbl"><span>网络</span><span style={{ fontSize: 9 }}><span style={{ color: "#56c596" }}>↓{fmtRate(info?.net_down ?? 0)}</span> · <span style={{ color: "#f5a524" }}>↑{fmtRate(info?.net_up ?? 0)}</span></span></div>
+          <div style={{ position: "relative" }}>
+            <Spark data={netDownHist} color="#56c596" max={netMax} />
+            <div style={{ position: "absolute", inset: 0 }}><Spark data={netUpHist} color="#f5a524" max={netMax} /></div>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 1 }}>
           {dsk && <Ring pct={dsk.pct} color={dsk.pct > 90 ? "#f97362" : "var(--accent)"}
             label={`${dsk.drive} 磁盘`} sub={`剩 ${fmtBytes(dsk.free)} / ${fmtBytes(dsk.total)}`} />}
           {bat && <Ring pct={bat.percent} color={bat.charging ? "#56c596" : bat.percent < 20 ? "#f97362" : "#f5a524"}
             label={bat.charging ? "充电中" : bat.ac ? "已插电" : "电池"} sub={`${bat.percent}%`} />}
         </div>
         <div className="chip" style={{ fontSize: 9, paddingTop: 0 }}>
-          {info ? `${fmtBytes(info.mem_total)} RAM` : ""}{bat ? "" : " · 台式机"}
+          {info ? `${fmtBytes(info.mem_total)} RAM · ${info.cores.length} 核` : ""}{bat ? "" : " · 台式机"}
         </div>
       </div>
     </div>
@@ -364,7 +393,7 @@ interface SuggestPlanT {
 }
 
 function Settings() {
-  type Tab = "桌面" | "归纳" | "事务" | "查重" | "雷达" | "空间" | "更多";
+  type Tab = "桌面" | "归纳" | "事务" | "查重" | "雷达" | "空间" | "AI" | "周报" | "更多";
   const [tab, setTab] = useState<Tab>("桌面");
   const [groups, setGroups] = useState<GroupRule[]>([]);
   const [alpha, setAlpha] = useState<Record<string, number>>({});
@@ -515,11 +544,29 @@ function Settings() {
   // ---- v0.6 桌面监听 ----
   const [watch, setWatch] = useState(false);
   const [watchStat, setWatchStat] = useState<{ enabled: boolean; last_tick: number; last_moved: number }>({ enabled: false, last_tick: 0, last_moved: 0 });
+  const [autostart, setAutostart] = useState(false);
+  const [contextMenu, setContextMenu] = useState(false);
   useEffect(() => {
     invoke<boolean>("watcher_get").then(setWatch).catch(() => {});
+    invoke<boolean>("autostart_get").then(setAutostart).catch(() => {});
+    invoke<boolean>("context_get").then(setContextMenu).catch(() => {});
     const t = window.setInterval(() => { invoke<typeof watchStat>("watcher_status").then(setWatchStat).catch(() => {}); }, 3000);
     return () => window.clearInterval(t);
   }, []);
+  const toggleAutostart = async () => {
+    try {
+      const on = await invoke<boolean>("autostart_set", { on: !autostart });
+      setAutostart(on);
+      setSaved(on ? "已开启开机自启" : "已关闭开机自启");
+    } catch (e) { setMsg(`开机自启设置失败：${String(e)}`); }
+  };
+  const toggleContextMenu = async () => {
+    try {
+      const on = await invoke<boolean>("context_set", { on: !contextMenu });
+      setContextMenu(on);
+      setSaved(on ? "已添加资源管理器右键「整理到归巢」" : "已移除资源管理器右键菜单");
+    } catch (e) { setMsg(`右键菜单设置失败：${String(e)}`); }
+  };
   const toggleWatch = async () => {
     const on = await invoke<boolean>("watcher_set", { on: !watch });
     setWatch(on);
@@ -576,9 +623,64 @@ function Settings() {
     setSaved("已加入待办");
   };
 
+  // ---- v0.9 AI 语义分类 + 归档周报 ----
+  interface AiCfgT { base_url: string; api_key: string; model: string }
+  interface AiSugT { path: string; name: string; group: string; reason: string }
+  const [aiCfg, setAiCfg] = useState<AiCfgT>({ base_url: "http://127.0.0.1:3065", api_key: "", model: "gpt-4o-mini" });
+  const [aiSugg, setAiSugg] = useState<AiSugT[]>([]);
+  const [aiBusy, setAiBusy] = useState(false);
+  useEffect(() => { invoke<AiCfgT>("ai_cfg").then(setAiCfg).catch(() => {}); }, []);
+  const saveAi = async () => {
+    const c = await invoke<AiCfgT>("ai_set", { cfg: aiCfg });
+    setAiCfg(c); setSaved("AI 配置已保存（密钥仅本机存储）");
+  };
+  const runAi = async () => {
+    setAiBusy(true); setAiSugg([]);
+    try {
+      const s = await invoke<AiSugT[]>("ai_classify", { names: [] });
+      setAiSugg(s);
+      if (!s.length) setMsg("模型没有返回可用建议");
+    } catch (e) { setMsg(`AI 分类失败：${String(e).slice(0, 160)}`); }
+    finally { setAiBusy(false); }
+  };
+  const applyAi = async () => {
+    if (!aiSugg.length) return;
+    const r = await invoke<IngestResult>("ai_apply", { suggestions: aiSugg });
+    setSaved(`AI 语义归档 ${r.moved.length} 个${r.failed.length ? `，${r.failed.length} 个失败` : ""}`);
+    setAiSugg([]); loadDesk();
+  };
+  interface WeekT {
+    since_ms: number; archived_files: number; archived_bytes: number;
+    undo_files: number; undo_bytes: number; dup_saved_bytes: number;
+    groups: [string, number, number][]; daily: [number, number, number][];
+  }
+  const [week, setWeek] = useState<WeekT | null>(null);
+  const loadWeek = () => invoke<WeekT>("weekly_report").then(setWeek).catch(() => {});
+  useEffect(() => { loadWeek(); }, []);
+  const exportWeek = () => {
+    if (!week) return;
+    const md = [
+      "# 归巢 NestDesk · 近 7 天归档周报",
+      "",
+      `- 归档：${week.archived_files} 个文件，${fmtBytes(week.archived_bytes)}`,
+      `- 复原：${week.undo_files} 个文件，${fmtBytes(week.undo_bytes)}`,
+      `- 重复清理节省：${fmtBytes(week.dup_saved_bytes)}`,
+      "",
+      "## Top 分组",
+      ...week.groups.map(([g, c, b]) => `- ${g}：${c} 个，${fmtBytes(b)}`),
+      "",
+      "## 每日归档",
+      ...week.daily.map(([d, c, b]) => `- ${new Date(d * 86400000).toLocaleDateString()}：${c} 个，${fmtBytes(b)}`),
+    ].join("\n");
+    downloadText("nestdesk-weekly.md", md);
+    setSaved("已导出 nestdesk-weekly.md");
+  };
+
+
   const tabs: { k: Tab; label: string }[] = [
     { k: "桌面", label: "桌面" }, { k: "归纳", label: "归纳" }, { k: "事务", label: "事务" },
-    { k: "查重", label: "查重" }, { k: "雷达", label: "雷达" }, { k: "空间", label: "空间" }, { k: "更多", label: "更多" },
+    { k: "查重", label: "查重" }, { k: "雷达", label: "雷达" }, { k: "空间", label: "空间" },
+    { k: "AI", label: "AI" }, { k: "周报", label: "周报" }, { k: "更多", label: "更多" },
   ];
   const updateExts = (i: number, raw: string) => setGroups((gs) => gs.map((g, j) => (j === i ? { ...g, exts: raw.split(/[,，\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean) } : g)));
 
@@ -861,6 +963,60 @@ function Settings() {
           );
         })()}
 
+        {tab === "AI" && (
+          <>
+            <div style={{ fontSize: 12, color: "var(--dim)", marginBottom: 8 }}>AI 语义分类：只发送文件名，不发送文件内容；确认后才归档，仍可一键复原。</div>
+            <div style={{ display: "grid", gap: 6 }}>
+              <input value={aiCfg.base_url} onChange={(e) => setAiCfg((c) => ({ ...c, base_url: e.target.value }))}
+                placeholder="OpenAI 兼容 API，如 http://127.0.0.1:3065"
+                style={{ background: "var(--bar-bg)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 8, padding: "6px 9px", fontSize: 12 }} />
+              <input value={aiCfg.model} onChange={(e) => setAiCfg((c) => ({ ...c, model: e.target.value }))}
+                placeholder="模型名，如 gpt-4o-mini"
+                style={{ background: "var(--bar-bg)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 8, padding: "6px 9px", fontSize: 12 }} />
+              <input value={aiCfg.api_key} onChange={(e) => setAiCfg((c) => ({ ...c, api_key: e.target.value }))}
+                type="password" placeholder="API Key（本机存储；本地网关可留空）"
+                style={{ background: "var(--bar-bg)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 8, padding: "6px 9px", fontSize: 12 }} />
+            </div>
+            <div style={{ display: "flex", gap: 8, margin: "8px 0" }}>
+              <span className="btn nodrag" onClick={saveAi}>💾 保存配置</span>
+              <span className="btn nodrag" onClick={runAi} style={aiBusy ? { opacity: 0.5 } : {}}>{aiBusy ? "分析中…" : "✨ 分析桌面"}</span>
+              {aiSugg.length > 0 && <span className="btn nodrag" onClick={applyAi}>⬇ 应用并归档（{aiSugg.length}）</span>}
+            </div>
+            {aiSugg.map((s) => (
+              <div key={s.path} style={{ display: "flex", gap: 8, fontSize: 11, padding: "4px 0", borderBottom: "1px solid var(--border)", alignItems: "center" }}>
+                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={s.path}>{s.name}</span>
+                <span style={{ color: "var(--accent)", minWidth: 70, textAlign: "right" }}>{s.group}</span>
+              </div>
+            ))}
+            {aiSugg.length > 0 && <div style={{ fontSize: 10, color: "var(--dim)", marginTop: 6 }}>{aiSugg.filter((s) => s.reason).slice(0, 3).map((s) => `${s.name}：${s.reason}`).join("；")}</div>}
+          </>
+        )}
+
+        {tab === "周报" && week && (
+          <>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
+              <span className="btn nodrag" onClick={loadWeek}>⟳ 刷新</span>
+              <span className="btn nodrag" onClick={exportWeek}>⬇ 导出 Markdown</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 12 }}>
+              <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 10 }}><div style={{ fontSize: 20, color: "var(--accent)" }}>{week.archived_files}</div><div style={{ fontSize: 10, color: "var(--dim)" }}>归档文件 · {fmtBytes(week.archived_bytes)}</div></div>
+              <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 10 }}><div style={{ fontSize: 20, color: "var(--accent)" }}>{week.undo_files}</div><div style={{ fontSize: 10, color: "var(--dim)" }}>复原文件 · {fmtBytes(week.undo_bytes)}</div></div>
+              <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 10 }}><div style={{ fontSize: 20, color: "var(--accent)" }}>{fmtBytes(week.dup_saved_bytes)}</div><div style={{ fontSize: 10, color: "var(--dim)" }}>重复清理节省</div></div>
+            </div>
+            <div style={{ fontSize: 12, color: "var(--dim)", margin: "8px 0 4px" }}>每日归档</div>
+            {week.daily.length === 0 && <div style={{ fontSize: 11, color: "var(--dim)" }}>近 7 天暂无归档记录</div>}
+            {week.daily.map(([d, c, b]) => {
+              const max = Math.max(1, ...week.daily.map((x) => x[1]));
+              return <div key={d} style={{ marginBottom: 5 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--dim)" }}><span>{new Date(d * 86400000).toLocaleDateString()}</span><span>{c} 个 · {fmtBytes(b)}</span></div>
+                <div className="bar"><i style={{ width: `${(c / max) * 100}%` }} /></div>
+              </div>;
+            })}
+            <div style={{ fontSize: 12, color: "var(--dim)", margin: "12px 0 4px" }}>Top 分组</div>
+            {week.groups.slice(0, 10).map(([g, c, b]) => <div key={g} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, padding: "3px 0" }}><span>{g}</span><span style={{ color: "var(--dim)" }}>{c} 个 · {fmtBytes(b)}</span></div>)}
+          </>
+        )}
+
         {tab === "更多" && (
           <>
             <div style={{ fontSize: 12, color: "var(--dim)", margin: "4px 0 8px" }}>面板透明度（实时生效）</div>
@@ -877,6 +1033,16 @@ function Settings() {
               </div>
             ))}
             <div style={{ marginTop: 4 }}><span className="btn nodrag" onClick={save}>💾 保存透明度</span></div>
+
+            <div style={{ fontSize: 12, color: "var(--dim)", margin: "14px 0 6px" }}>系统集成</div>
+            <label style={{ fontSize: 11, display: "flex", gap: 6, alignItems: "center", marginBottom: 4 }}>
+              <input type="checkbox" checked={autostart} onChange={toggleAutostart} />
+              开机自启（写入当前用户 Run 注册表项）
+            </label>
+            <label style={{ fontSize: 11, display: "flex", gap: 6, alignItems: "center", marginBottom: 4 }}>
+              <input type="checkbox" checked={contextMenu} onChange={toggleContextMenu} />
+              资源管理器右键「整理到归巢」（文件/文件夹均可）
+            </label>
 
             <div style={{ fontSize: 12, color: "var(--dim)", margin: "14px 0 6px" }}>桌面自动归档（新文件落盘后自动进格）</div>
             <label style={{ fontSize: 11, display: "flex", gap: 6, alignItems: "center" }}>
@@ -1026,16 +1192,51 @@ function useGlassPointer() {
   }, []);
 }
 
+/** 位移图：R=水平方向、G=垂直方向，中心 #808080（不位移），边缘 0/255（最大弯折）。 */
+const REFRACTION_MAP = `data:image/svg+xml;utf8,${encodeURIComponent(`
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
+  <defs>
+    <linearGradient id="x"><stop offset="0" stop-color="#000"/><stop offset=".5" stop-color="#808080"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <linearGradient id="y"><stop offset="0" stop-color="#000"/><stop offset=".5" stop-color="#808080"/><stop offset="1" stop-color="#fff"/></linearGradient>
+  </defs>
+  <rect width="240" height="240" fill="url(#x)"/>
+  <rect width="240" height="240" fill="url(#y)" opacity=".5" style="mix-blend-mode:screen"/>
+</svg>`)}`;
+
+function GlassRefractionFilter() {
+  return (
+    <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute", pointerEvents: "none" }}>
+      <defs>
+        <filter id="liquid-edge" x="-8%" y="-8%" width="116%" height="116%" colorInterpolationFilters="sRGB">
+          <feImage href={REFRACTION_MAP} result="map" preserveAspectRatio="none" />
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="10" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </defs>
+    </svg>
+  );
+}
+
+function useGlassRefraction() {
+  useEffect(() => {
+    // WebView2/Chromium 支持；其它内核静默降级为 v0.8 玻璃
+    const ok = CSS.supports("filter", "url(#liquid-edge)");
+    document.documentElement.dataset.refraction = ok ? "on" : "off";
+  }, []);
+}
+
 export default function App() {
   useApplyThemeOnce();
   useGlassPointer();
+  useGlassRefraction();
   const label = getCurrentWindow().label;
-  if (label === "shelf") return <Shelf />;
-  if (label === "clock") return <Clock />;
-  if (label === "sysmon") return <Sysmon />;
-  if (label === "note") return <Note />;
-  if (label === "settings") return <Settings />;
-  if (label === "todo") return <Todo />;
-  if (label === "radar") return <Radar />;
-  return <div className="card"><div className="head">未知面板 {label}</div></div>;
+  let view;
+  if (label === "shelf") view = <Shelf />;
+  else if (label === "clock") view = <Clock />;
+  else if (label === "sysmon") view = <Sysmon />;
+  else if (label === "note") view = <Note />;
+  else if (label === "settings") view = <Settings />;
+  else if (label === "todo") view = <Todo />;
+  else if (label === "radar") view = <Radar />;
+  else view = <div className="card"><div className="head">未知面板 {label}</div></div>;
+  return <>{view}<GlassRefractionFilter /></>;
 }

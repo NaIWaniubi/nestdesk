@@ -1,4 +1,5 @@
 // layer.rs — Win32 桌面层与系统信息原语（零第三方依赖，S0 spike 实测结论的正式化）
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
 
@@ -55,6 +56,7 @@ unsafe extern "system" {
     fn GetWindowLongPtrW(hwnd: HWND, idx: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: HWND, idx: i32, value: isize) -> isize;
     fn SetLayeredWindowAttributes(hwnd: HWND, color_key: u32, alpha: u8, flags: u32) -> i32;
+    fn MessageBoxW(hwnd: HWND, text: *const u16, caption: *const u16, kind: u32) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -63,6 +65,18 @@ unsafe extern "system" {
     fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
     fn GetSystemPowerStatus(sps: *mut SystemPowerStatus) -> i32;
     fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
+    fn GetActiveProcessorCount(group_number: u16) -> u32;
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQuerySystemInformation(class: u32, buffer: *mut c_void, length: u32, return_length: *mut u32) -> i32;
+}
+
+#[link(name = "iphlpapi")]
+unsafe extern "system" {
+    fn GetNumberOfInterfaces(count: *mut u32) -> u32;
+    fn GetIfEntry(row: *mut c_void) -> u32;
 }
 
 #[link(name = "dwmapi")]
@@ -113,6 +127,15 @@ pub unsafe fn ensure_layered(h: HWND) {
     }
 }
 
+/// 显示原生消息框（右键菜单 CLI 在 release 无控制台时用它反馈结果）。
+pub fn message_box(text: &str, caption: &str) {
+    unsafe {
+        let t: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let c: Vec<u16> = caption.encode_utf16().chain(std::iter::once(0)).collect();
+        MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x40 /* MB_ICONINFORMATION */);
+    }
+}
+
 /// 安全包装：判断 HWND 是否仍存活（用于清理 STYLED 死条目）。
 pub fn is_window(h: HWND) -> bool {
     unsafe { !h.is_null() && IsWindow(h) != 0 }
@@ -136,6 +159,111 @@ pub unsafe fn repin_if_needed(h: HWND) {
 }
 
 static CPU_PREV: Mutex<Option<(u64, u64, u64)>> = Mutex::new(None);
+
+/// SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION（NtQuerySystemInformation class 8）
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct ProcessorPerf {
+    idle: i64,
+    kernel: i64,
+    user: i64,
+    dpc: i64,
+    interrupt: i64,
+    interrupt_count: u32,
+    _reserved: u32, // 结构体总长 48 字节；少了它会触发 STATUS_INFO_LENGTH_MISMATCH
+}
+
+static CORE_PREV: Mutex<Option<Vec<(u64, u64, u64)>>> = Mutex::new(None);
+
+/// 每逻辑核占用率 0.0–1.0。首次调用返回全 0（建立基线）。
+pub fn cpu_cores() -> Vec<f32> {
+    unsafe {
+        let n = GetActiveProcessorCount(0xFFFF).max(1) as usize;
+        let mut buf = vec![ProcessorPerf::default(); n];
+        let mut ret = 0u32;
+        let status = NtQuerySystemInformation(
+            8,
+            buf.as_mut_ptr() as *mut c_void,
+            (n * std::mem::size_of::<ProcessorPerf>()) as u32,
+            &mut ret,
+        );
+        if status != 0 {
+            return Vec::new();
+        }
+        let mut prev = CORE_PREV.lock().unwrap_or_else(|e| e.into_inner());
+        let out = match prev.as_ref() {
+            Some(p) if p.len() == n => {
+                let mut v = Vec::with_capacity(n);
+                for (i, cur) in buf.iter().enumerate() {
+                    let (pi, pk, pu) = p[i];
+                    let di = (cur.idle as u64).saturating_sub(pi);
+                    let dt = ((cur.kernel as u64).saturating_add(cur.user as u64))
+                        .saturating_sub(pk.saturating_add(pu));
+                    let usage = if dt == 0 { 0.0 } else { 1.0 - (di as f64 / dt as f64) };
+                    v.push(usage.clamp(0.0, 1.0) as f32);
+                }
+                v
+            }
+            _ => vec![0.0; n],
+        };
+        *prev = Some(buf.iter().map(|x| (x.idle as u64, x.kernel as u64, x.user as u64)).collect());
+        out
+    }
+}
+
+static NET_PREV: Mutex<Option<(std::time::Instant, HashMap<u32, (u32, u32)>)>> = Mutex::new(None);
+
+/// 按 MIB_IFROW 的 DWORD 偏移读字段，避免 Rust 结构体对齐与实际 Windows 布局不一致。
+fn dword_at(buf: &[u8], off: usize) -> u32 {
+    u32::from_ne_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+}
+
+/// 网络速率（下载 B/s, 上传 B/s）。过滤 loopback 与未启用网卡；首次调用返回 0。
+/// 用 GetIfEntry 逐接口读取，避开 GetIfTable 在 Windows 11 上返回扩展行布局的兼容问题。
+pub fn net_rates() -> (u64, u64) {
+    unsafe {
+        let mut count = 0u32;
+        if GetNumberOfInterfaces(&mut count) != 0 || count == 0 || count > 4096 {
+            return (0, 0);
+        }
+        let mut cur: HashMap<u32, (u32, u32)> = HashMap::new();
+        for index in 1..=count {
+            // MIB_IFROW 当前布局含 bDescr[256]，给足 2048 字节；API 按 dwIndex 选择接口
+            let mut row = vec![0u8; 2048];
+            row[512..516].copy_from_slice(&index.to_ne_bytes());
+            let rc = GetIfEntry(row.as_mut_ptr() as *mut c_void);
+            if rc != 0 {
+                continue;
+            }
+            let if_type = dword_at(&row, 516);
+            // GetIfEntry 返回 INTERNAL_IF_OPER_STATUS，枚举值与公开 IF_OPER_STATUS 不同；
+            // 未启用接口计数不变，无需过滤 oper_status，只排除软件 loopback。
+            if if_type != 24 {
+                cur.insert(index, (dword_at(&row, 552), dword_at(&row, 576)));
+            }
+        }
+        let now = std::time::Instant::now();
+        let mut prev = NET_PREV.lock().unwrap_or_else(|e| e.into_inner());
+        let (down, up) = match prev.as_ref() {
+            Some((t, p)) => {
+                let secs = now.duration_since(*t).as_secs_f64().max(0.001);
+                let mut d = 0u64;
+                let mut u = 0u64;
+                for (idx, &(ci, co)) in &cur {
+                    if let Some(&(pi, po)) = p.get(idx) {
+                        // 32 位计数器回绕：用 wrapping_sub 还原正增量
+                        d += ci.wrapping_sub(pi) as u64;
+                        u += co.wrapping_sub(po) as u64;
+                    }
+                }
+                ((d as f64 / secs) as u64, (u as f64 / secs) as u64)
+            }
+            None => (0, 0),
+        };
+        *prev = Some((now, cur));
+        (down, up)
+    }
+}
 
 /// CPU 占用率 0.0–1.0（GetSystemTimes 双采样差值）
 pub fn cpu_usage() -> f64 {
