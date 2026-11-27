@@ -1,0 +1,19 @@
+[package]
+name = "nestdesk-native"
+version = "2.0.0-s0"
+description = "NestDesk v2 native shell (Win32 + tiny-skia), core modules ported from v0.9"
+edition = "2021"
+license = "MIT"
+
+# v2 目标：单 exe <10MB、内存 <120MB（见 ARCHITECTURE-v2-native.md §5）
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
