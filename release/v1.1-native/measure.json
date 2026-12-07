@@ -1,0 +1,315 @@
+{
+    "ok":  true,
+    "exe":  "F:\\dev-cache\\nestdesk-target\\release\\nestdesk-native.exe",
+    "exe_bytes":  1947136,
+    "profile_isolated":  true,
+    "auto_watch":  false,
+    "pid":  46084,
+    "started_at_utc":  "2026-12-06T22:18:57.4201626+00:00",
+    "ended_at_utc":  "2026-12-06T22:21:01.5308846+00:00",
+    "duration_seconds":  124.111,
+    "warmup_seconds":  90,
+    "stable_sample_count":  7,
+    "smoke_exit_supported":  true,
+    "probe_exit_code":  null,
+    "forced_kill":  false,
+    "private_bytes":  {
+                          "initial":  1683456,
+                          "max":  58712064,
+                          "final":  58712064,
+                          "median_after_warmup":  58601472
+                      },
+    "working_set_bytes":  {
+                              "initial":  8572928,
+                              "max":  77533184,
+                              "final":  77533184,
+                              "median_after_warmup":  77430784
+                          },
+    "cpu_window":  {
+                       "available":  true,
+                       "seconds":  30.186,
+                       "cpu_seconds_delta":  0.09375,
+                       "percent_single_core":  0.3106
+                   },
+    "threads":  {
+                    "initial":  4,
+                    "max":  11,
+                    "final":  8,
+                    "stable_max":  8
+                },
+    "handles":  {
+                    "initial":  153,
+                    "max":  249,
+                    "final":  248,
+                    "stable_monotonic_growth":  false
+                },
+    "first_frame_ms":  628,
+    "first_frame_samples":  [
+                                626,
+                                615,
+                                661,
+                                657,
+                                628
+                            ],
+    "metrics_file":  "C:\\Users\\chen\\AppData\\Local\\Temp\\nestdesk-v1.1-native-metrics-e007516ed70b49f498ab4f2721c284e2.json",
+    "checks":  [
+                   {
+                       "name":  "exe_lt_10mb",
+                       "ok":  true,
+                       "value":  1947136,
+                       "limit":  10485760,
+                       "comparator":  "\u003c"
+                   },
+                   {
+                       "name":  "first_frame_lt_800ms",
+                       "ok":  true,
+                       "value":  628,
+                       "limit":  800,
+                       "comparator":  "\u003c"
+                   },
+                   {
+                       "name":  "stable_private_lt_120mb",
+                       "ok":  true,
+                       "value":  58601472,
+                       "limit":  125829120,
+                       "comparator":  "\u003c"
+                   },
+                   {
+                       "name":  "stable_working_set_lt_140mb",
+                       "ok":  true,
+                       "value":  77430784,
+                       "limit":  146800640,
+                       "comparator":  "\u003c"
+                   },
+                   {
+                       "name":  "stable_cpu_lt_1pct_single_core",
+                       "ok":  true,
+                       "value":  0.31057443848141525,
+                       "limit":  1,
+                       "comparator":  "\u003c"
+                   },
+                   {
+                       "name":  "stable_threads_le_12",
+                       "ok":  true,
+                       "value":  8,
+                       "limit":  12,
+                       "comparator":  "\u003c="
+                   },
+                   {
+                       "name":  "handles_no_monotonic_growth",
+                       "ok":  true,
+                       "value":  false,
+                       "limit":  false,
+                       "comparator":  "=="
+                   },
+                   {
+                       "name":  "stable_window_available",
+                       "ok":  true,
+                       "value":  7,
+                       "limit":  2,
+                       "comparator":  "\u003e="
+                   }
+               ],
+    "samples":  [
+                    {
+                        "at_ms":  1796595537652,
+                        "private_bytes":  1683456,
+                        "working_set_bytes":  8572928,
+                        "cpu_seconds":  0.03125,
+                        "threads":  4,
+                        "handles":  153
+                    },
+                    {
+                        "at_ms":  1796595542734,
+                        "private_bytes":  58335232,
+                        "working_set_bytes":  76955648,
+                        "cpu_seconds":  0.484375,
+                        "threads":  11,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595547775,
+                        "private_bytes":  58335232,
+                        "working_set_bytes":  76959744,
+                        "cpu_seconds":  0.5,
+                        "threads":  11,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595552810,
+                        "private_bytes":  58339328,
+                        "working_set_bytes":  76984320,
+                        "cpu_seconds":  0.53125,
+                        "threads":  11,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595557838,
+                        "private_bytes":  58339328,
+                        "working_set_bytes":  76984320,
+                        "cpu_seconds":  0.5625,
+                        "threads":  11,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595562863,
+                        "private_bytes":  58331136,
+                        "working_set_bytes":  77004800,
+                        "cpu_seconds":  0.578125,
+                        "threads":  11,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595567890,
+                        "private_bytes":  58331136,
+                        "working_set_bytes":  77004800,
+                        "cpu_seconds":  0.578125,
+                        "threads":  11,
+                        "handles":  249
+                    },
+                    {
+                        "at_ms":  1796595572918,
+                        "private_bytes":  58339328,
+                        "working_set_bytes":  77017088,
+                        "cpu_seconds":  0.609375,
+                        "threads":  11,
+                        "handles":  249
+                    },
+                    {
+                        "at_ms":  1796595577944,
+                        "private_bytes":  58339328,
+                        "working_set_bytes":  77017088,
+                        "cpu_seconds":  0.609375,
+                        "threads":  11,
+                        "handles":  249
+                    },
+                    {
+                        "at_ms":  1796595582965,
+                        "private_bytes":  58331136,
+                        "working_set_bytes":  77082624,
+                        "cpu_seconds":  0.625,
+                        "threads":  11,
+                        "handles":  249
+                    },
+                    {
+                        "at_ms":  1796595588003,
+                        "private_bytes":  58331136,
+                        "working_set_bytes":  77082624,
+                        "cpu_seconds":  0.625,
+                        "threads":  11,
+                        "handles":  249
+                    },
+                    {
+                        "at_ms":  1796595593022,
+                        "private_bytes":  58441728,
+                        "working_set_bytes":  77193216,
+                        "cpu_seconds":  0.640625,
+                        "threads":  11,
+                        "handles":  249
+                    },
+                    {
+                        "at_ms":  1796595598048,
+                        "private_bytes":  58351616,
+                        "working_set_bytes":  77144064,
+                        "cpu_seconds":  0.640625,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595603069,
+                        "private_bytes":  58343424,
+                        "working_set_bytes":  77144064,
+                        "cpu_seconds":  0.6875,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595608093,
+                        "private_bytes":  58343424,
+                        "working_set_bytes":  77144064,
+                        "cpu_seconds":  0.6875,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595613170,
+                        "private_bytes":  58351616,
+                        "working_set_bytes":  77180928,
+                        "cpu_seconds":  0.734375,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595618202,
+                        "private_bytes":  58351616,
+                        "working_set_bytes":  77180928,
+                        "cpu_seconds":  0.75,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595623232,
+                        "private_bytes":  58445824,
+                        "working_set_bytes":  77271040,
+                        "cpu_seconds":  0.796875,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595628252,
+                        "private_bytes":  58445824,
+                        "working_set_bytes":  77271040,
+                        "cpu_seconds":  0.8125,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595633281,
+                        "private_bytes":  58454016,
+                        "working_set_bytes":  77299712,
+                        "cpu_seconds":  0.859375,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595638313,
+                        "private_bytes":  58454016,
+                        "working_set_bytes":  77299712,
+                        "cpu_seconds":  0.859375,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595643345,
+                        "private_bytes":  58601472,
+                        "working_set_bytes":  77430784,
+                        "cpu_seconds":  0.890625,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595648374,
+                        "private_bytes":  58601472,
+                        "working_set_bytes":  77430784,
+                        "cpu_seconds":  0.890625,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595653404,
+                        "private_bytes":  58712064,
+                        "working_set_bytes":  77533184,
+                        "cpu_seconds":  0.90625,
+                        "threads":  8,
+                        "handles":  248
+                    },
+                    {
+                        "at_ms":  1796595658438,
+                        "private_bytes":  58712064,
+                        "working_set_bytes":  77533184,
+                        "cpu_seconds":  0.90625,
+                        "threads":  8,
+                        "handles":  248
+                    }
+                ]
+}

@@ -48,8 +48,20 @@ pub struct ExtAgg {
 /// 噪音目录：开发产物/缓存，扫它们既慢又没意义。
 fn is_noise_dir(name: &str) -> bool {
     const NOISE: [&str; 14] = [
-        "node_modules", ".git", "target", "dist", ".next", ".nuxt", "__pycache__",
-        ".venv", "venv", ".cache", "obj", "bin", ".idea", ".vs",
+        "node_modules",
+        ".git",
+        "target",
+        "dist",
+        ".next",
+        ".nuxt",
+        "__pycache__",
+        ".venv",
+        "venv",
+        ".cache",
+        "obj",
+        "bin",
+        ".idea",
+        ".vs",
     ];
     NOISE.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
@@ -65,10 +77,14 @@ struct Budget {
 
 impl Budget {
     fn exhausted(&mut self) -> bool {
-        if self.truncated { return true; }
+        if self.truncated {
+            return true;
+        }
         let over_nodes = self.nodes >= self.max_nodes;
         let over_time = self.deadline.elapsed().as_millis() as u64 > self.max_ms;
-        if over_nodes || over_time { self.truncated = true; }
+        if over_nodes || over_time {
+            self.truncated = true;
+        }
         self.truncated
     }
 }
@@ -81,7 +97,9 @@ fn walk(
     ext: &mut std::collections::HashMap<String, (u64, u64)>,
     local: &mut std::collections::HashMap<String, (u64, u64)>,
 ) -> (u64, u64) {
-    if budget.exhausted() { return (0, 0); }
+    if budget.exhausted() {
+        return (0, 0);
+    }
     let meta = match std::fs::metadata(p) {
         Ok(m) => m,
         Err(_) => return (0, 0),
@@ -89,8 +107,16 @@ fn walk(
     if meta.is_file() {
         budget.nodes += 1;
         let size = meta.len();
-        let e = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
-        let key = if e.is_empty() { "无扩展名".to_string() } else { e };
+        let e = p
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let key = if e.is_empty() {
+            "无扩展名".to_string()
+        } else {
+            e
+        };
         for m in [&mut *ext, &mut *local] {
             let slot = m.entry(key.clone()).or_insert((0, 0));
             slot.0 += size;
@@ -98,16 +124,26 @@ fn walk(
         }
         return (size, 1);
     }
-    if !meta.is_dir() { return (0, 0); }
-    if p.file_name().and_then(|n| n.to_str()).map(is_noise_dir).unwrap_or(false) {
+    if !meta.is_dir() {
+        return (0, 0);
+    }
+    if p.file_name()
+        .and_then(|n| n.to_str())
+        .map(is_noise_dir)
+        .unwrap_or(false)
+    {
         budget.skipped_dirs += 1;
         return (0, 0);
     }
     let mut size = 0u64;
     let mut files = 0u64;
-    let Ok(rd) = std::fs::read_dir(p) else { return (0, 0) };
+    let Ok(rd) = std::fs::read_dir(p) else {
+        return (0, 0);
+    };
     for e in rd.flatten() {
-        if budget.exhausted() { break; }
+        if budget.exhausted() {
+            break;
+        }
         let (s, f) = walk(&e.path(), budget, ext, local);
         size += s;
         files += f;
@@ -117,7 +153,8 @@ fn walk(
 
 /// 主导扩展名：按体积最大的那一类（目录用它决定颜色，取代"所有目录同色"）。
 fn dominant_ext(local: &std::collections::HashMap<String, (u64, u64)>) -> String {
-    local.iter()
+    local
+        .iter()
         .max_by_key(|(_, (size, _))| *size)
         .map(|(k, _)| k.clone())
         .unwrap_or_default()
@@ -142,7 +179,9 @@ pub fn scan_dir(root: &Path, max_nodes: u64, max_ms: u64) -> DiskScan {
 
     if let Ok(rd) = std::fs::read_dir(root) {
         for e in rd.flatten() {
-            if budget.exhausted() { break; }
+            if budget.exhausted() {
+                break;
+            }
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             let is_dir = p.is_dir();
@@ -150,13 +189,17 @@ pub fn scan_dir(root: &Path, max_nodes: u64, max_ms: u64) -> DiskScan {
                 budget.skipped_dirs += 1;
                 continue;
             }
-            let mut local: std::collections::HashMap<String, (u64, u64)> = std::collections::HashMap::new();
+            let mut local: std::collections::HashMap<String, (u64, u64)> =
+                std::collections::HashMap::new();
             let (size, files) = walk(&p, &mut budget, &mut ext, &mut local);
             // 目录用「主导扩展名」着色；文件用自己的扩展名
             let de = if is_dir {
                 dominant_ext(&local)
             } else {
-                p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase()
+                p.extension()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
             };
             total += size;
             total_files += files;
@@ -180,7 +223,12 @@ pub fn scan_dir(root: &Path, max_nodes: u64, max_ms: u64) -> DiskScan {
 
     let mut ext_stats: Vec<ExtAgg> = ext
         .into_iter()
-        .map(|(ext, (size, count))| ExtAgg { ext, size, count, pct: (size as f64 / denom) * 100.0 })
+        .map(|(ext, (size, count))| ExtAgg {
+            ext,
+            size,
+            count,
+            pct: (size as f64 / denom) * 100.0,
+        })
         .collect();
     ext_stats.sort_by(|a, b| b.size.cmp(&a.size));
     ext_stats.truncate(20);
@@ -212,13 +260,19 @@ pub fn drive_space_of(path: &Path) -> Option<DriveSpace> {
     let (total, free) = crate::layer::disk_free(path)?;
     let used = total.saturating_sub(free);
     Some(DriveSpace {
-        drive: path.components().next()
+        drive: path
+            .components()
+            .next()
             .map(|c| c.as_os_str().to_string_lossy().to_string())
             .unwrap_or_default(),
         total,
         free,
         used,
-        pct: if total == 0 { 0.0 } else { (used as f64 / total as f64) * 100.0 },
+        pct: if total == 0 {
+            0.0
+        } else {
+            (used as f64 / total as f64) * 100.0
+        },
     })
 }
 
@@ -228,7 +282,9 @@ pub fn list_drives() -> Vec<String> {
     for c in b'A'..=b'Z' {
         let root = format!("{}:\\", c as char);
         let p = PathBuf::from(&root);
-        if p.exists() { out.push(root); }
+        if p.exists() {
+            out.push(root);
+        }
     }
     out
 }

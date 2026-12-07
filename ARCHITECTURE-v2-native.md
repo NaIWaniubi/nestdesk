@@ -1,6 +1,6 @@
 # NestDesk v2 原生架构规划（基于 WIN MAC 范式）
 
-日期：2026-11-27 · 基线 v0.9（c7f7ff7）
+日期：2026-11-27 · 基线 v0.9（c7f7ff7）· 更新 2026-12-07
 
 ## 1. 目标
 - 视觉：继承 WIN MAC 的 Liquid Glass、Dock、widgets、Spotlight、Control Center 交互。
@@ -31,13 +31,14 @@ NestDesk Native (single exe)
 - 每个分区是逻辑 widget：shelf / clock / sysmon / note / todo / radar / weekly / AI usage。
 - 只有一个窗口时，Z 序、DPI、透明、沉底、恢复都更简单，内存大幅下降。
 - Dock 可作为同一窗口的底部区域，也可按需独立；默认不隐藏任务栏。
+- DPI 模型：进程入口启用 Per-Monitor V2，窗口/布局使用物理像素，tiny-skia 以 1:1 像素渲染；DPI 变化通过 `Resized` 更新对应 renderer，避免固定 Overlay/Dock 在高 DPI 下被裁切。鼠标 `lparam` 已是客户区坐标，不再二次转换。
 
 ### 3.2 玻璃策略
-- 复用 WIN MAC `backdrop.rs` 的 WGC 思路，但捕获对象改为：
-  1. Progman/WorkerW 桌面窗口或壁纸；
-  2. 或 monitor 捕获后挖掉自身矩形，避免反馈。
-- 低频刷新（1–5fps），仅在壁纸/窗口/卡片位置变化时更新。
-- tiny-skia 做 blur/tint/rim/色散/bevel；SVG feDisplacementMap 不再需要。
+- 默认使用 wallpaper frost：WIC 解码当前壁纸并缩放到 <=1280x720，1/4 分辨率模糊缓存后按卡片尺寸局部合成。
+- 复用 WIN MAC `backdrop.rs` 的 WGC 思路，live capture 放在独立 worker；UI 只投递 poll 并取最新 Arc 帧。
+- WGC 为 opt-in（`NESTDESK_ENABLE_WGC=1`）：本机实测单会话会额外创建约 30 个系统线程并超过 120MB，违反 v2 资源预算；启动后监控进程线程数，>12 自动降级 wallpaper frost。
+- 低频刷新（1–5fps），仅在壁纸/窗口/卡片位置变化时更新；tiny-skia 做 blur/tint/rim/色散/bevel，SVG feDisplacementMap 不再需要。
+- 壁纸源由 `WallpaperSettings` 管理：系统壁纸、四套程序化预设或内容寻址自定义图片；`BackdropCapture::set_wallpaper` 重建 fallback 并通知 WGC worker，UI/worker 不直接修改系统壁纸。
 
 ### 3.3 数据与事务
 - 直接移植现有 `fs_core.rs`：Config / Entry / ingest / undo / copy-verify / watch / history / weekly_report。
@@ -47,7 +48,9 @@ NestDesk Native (single exe)
 ### 3.4 UI 状态
 - 原生 UI 不再有 React 状态树；使用 `AppState { settings, layout, snapshot, radar, weekly, ai_suggestions, ... }`。
 - 事件循环：Win32 message → Event enum → reducer → render。
+- 系统指标每 10s 采样一次，tick 只做轻量检查；渲染层按可见值 dirty key 局部出帧，避免空闲时高频整桌重绘。
 - 长任务（扫描、AI、雷达抓取）放 worker thread，UI 线程只接结果事件。
+- CoreService 的 `Snapshot` 只读桌面/收件箱顶层，因此使用顶层条目预算而不是递归树预算；避免启动时被桌面深层目录或网络路径占住唯一 worker，导致撤销、事务等后续命令无限排队。`auto_watch=false` 时不为监听播种桌面基线，进一步减少验收/只读场景的启动开销。
 
 ## 4. 迁移切片
 
@@ -87,14 +90,16 @@ NestDesk Native (single exe)
 - 发布 v1.0-native。
 
 ## 5. 性能验收
-| 指标 | v0.9 WebView2 | v2 目标 |
-|---|---|---|
-| 空闲内存 | 350–500MB | **< 120MB** |
-| exe 体积 | exe + dist | **< 10MB** |
-| 空闲 CPU | 多 renderer + 2s 轮询 | **< 1% 单核** |
-| 启动时间 | WebView2 初始化 | **< 800ms** |
-| 面板重绘 | DOM/CSS | 仅变化区域 |
-| 玻璃 | SVG 模拟 | WGC 真背景 |
+| 指标 | v0.9 WebView2 | v2 预算 | v2 实测（2026-12-07） |
+|---|---|---|---|
+| 空闲内存 | 350–500MB | **< 120MB Private** | **55.9MiB Private / 73.8MiB WS** |
+| exe 体积 | exe + dist | **< 10MB** | **1.86MB** |
+| 空闲 CPU | 多 renderer + 2s 轮询 | **< 1% 单核** | **0.311% 单核** |
+| 启动时间 | WebView2 初始化 | **< 800ms** | **628ms 首帧（5 次启动中位数）** |
+| 面板重绘 | DOM/CSS | 仅变化区域 | 10s 可见值 dirty key + 局部 damage |
+| 玻璃 | SVG 模拟 | WGC 真背景 | 默认 wallpaper frost（1280×720 解码上限）；WGC opt-in + 超预算 fallback |
+| 线程 | 多 renderer | **<=12** | **稳定峰值 8** |
+| 句柄 | — | 60min 无单调增长 | 120s 测量无单调增长 |
 
 ## 6. 风险与对策
 | 风险 | 对策 |

@@ -1,7 +1,27 @@
-# 归巢 NestDesk — 桌面分区收纳 + 一键复原（自用 MVP 规格）
+# 归巢 NestDesk — 桌面分区收纳 + 一键复原（Native v2 当前规格）
 
-日期：2026-11-24 · 定位：自用 MVP（M1+M2）· 目标机：Windows 11 22631 x64
-后续可扩展：桌面栏/Dock、mpv 音乐卡片（M3+，本 MVP 不做，架构预留）。
+日期：2026-12-07 · 当前实现：`nestdesk-native/`（Win32 + tiny-skia）· 目标机：Windows 11 22631 x64
+下文 v0.1–v0.9 章节保留为 legacy 规格与实现记录。
+
+## 0. Native v2 当前规格
+
+- **窗口**：Desktop（置底/不激活）、Dock（置底/不激活）、Overlay（可聚焦）三个 top-level layered HWND；单进程，无 WebView2。
+- **渲染**：tiny-skia premultiplied RGBA 工作缓冲 + BGRA DIB 输出；GDI 文本 alpha mask 缓存；卡片尺寸玻璃合成；1/4 分辨率背景模糊缓存。
+- **状态**：`AppState` reducer + `Effect`；`CoreService` 串行 worker 处理文件/网络/AI/雷达；UI 线程只投递命令和接收事件。
+- **数据**：与 v0.9 共用 `%APPDATA%\NestDesk\settings.json/journal.jsonl/history.jsonl/config.json/layout.json/note.txt/todo.json/radar.json`；native 只写 `native-settings.json/native-layout.json`。
+- **安全**：journal 立即 flush、跨进程 `LockFileEx`、no-overwrite、copy→SHA-256→delete、reparse point 拒绝、监听基线不可变、全部复原二次确认。
+- **归档预演**：拖放、桌面收取和 URL 在正式执行前生成只读逐项预览；预演不创建 inbox/分组目录、不写 journal、不移动源；确认后使用现有 Ingest/journal 事务。
+- **视觉状态**：八主题统一选中/hover/focus token；强调色前景按 WCAG 对比度自动选黑/白；正文、辅助文字、选中面均有自动对比度测试。
+- **事务报告**：批次摘要包含字节数；事务页展示最近三批与上次复原报告（项数、字节、改名、剩余批次、missing/conflict）。
+- **DPI/输入**：进程入口设置 Per-Monitor V2；`--doctor` 报告真实 DPI 与物理显示器矩形；渲染使用 1:1 物理像素，DPI 变化通过客户端 Resized 更新对应 renderer；鼠标 lparam 直接按客户区坐标解释。
+- **只读诊断**：`--doctor` 只读取设置、journal、文件元数据、显示器与 DPI，不修复、不轮转、不写数据。
+- **原生功能**：六卡桌面、Dock Lite、Search、TextInput、Control Center、九页设置、规则/YAML、事务勾选复原、SHA-256 查重、treemap、AI 分类确认、周报、雷达调度、托盘/热键/自启/右键/全屏暂停。
+- **热键**：`Ctrl+Alt+N` 收取桌面、`Ctrl+Alt+H` 显隐、`Ctrl+Alt+Z` 复原上批、`Ctrl+Alt+F` 搜索。
+- **玻璃**：默认 wallpaper frost（解码上限 1280×720）；`NESTDESK_ENABLE_WGC=1` 可启用独立 worker 的 live WGC，超过 12 线程自动 fallback。本机 live WGC 会创建约 30 个系统线程并超过 120MB，故默认关闭以满足资源预算。
+- **壁纸**：`native-settings.json` 新增带默认值的 `wallpaper` 字段，保持 schema v2 兼容；支持系统壁纸与四套原创程序化壁纸循环切换。自定义图片经文件对话框选择后复制到 `wallpapers/custom-<sha256>.<ext>`，限制 32MiB 与常见图片扩展名；不写系统壁纸注册表，加载失败回退渐变。自定义壁纸文件不随现有 bundle 迁移。
+- **媒体**：GSMTC 当前会话元信息与 transport 控制；可见控制中心且播放时启动 WASAPI loopback，后台 Goertzel/Hann 分析 24-band PCM 频谱；无会话不采集、静音衰减、设备不可用状态回退并限频重试。
+- **性能实测基线（v1.1，2026-12-07）**：exe 1.86MB、首帧 628ms（5 次独立启动中位数）、稳定 Private 55.9MiB、WS 73.8MiB、稳定 CPU 0.3106% 单核、稳定线程峰值 8、句柄无单调增长（90s warm-up + 30s stable）；详细数据见 `release/v1.1-native/measure.json`。
+- **当前代码验收（2026-12-07）**：220 项测试通过、0 失败；2 个 PowerShell HTTP 集成用例因主机 HTTP 栈/代理行为不稳定默认忽略，纯 Rust 响应大小/UTF-8 回归始终运行。strict clippy、格式、许可证、禁用 API、S5 CLI 22/22、测量脚本合成门禁 7/7、Release 资源门禁 8/8 通过。Phase 2–5 的视觉状态、事务报告、DPI/输入修复、只读 doctor 与独立发布链已落地；证据见 `RELEASE-v1.1-native.md`。
 
 ## 1. 一句话定义
 
@@ -24,7 +44,7 @@
 | # | 场景 | 期望 |
 |---|---|---|
 | C1 | Win+D 显示桌面→恢复 | shelves 位置不变、仍在桌面层（重挂机制） |
-| C2 | 分辨率切换 / 125%/150% DPI 缩放 | 框与内容不糊不偏移（Per-Monitor V2） |
+| C2 | 分辨率切换 / 125%/150% DPI 缩放 | 框与内容不糊不偏移（Per-Monitor V2，1:1 物理像素渲染，Resized 更新对应 renderer） |
 | C3 | 双显示器（含主屏变更） | 框跟随所属屏坐标，不跳没 |
 | C4 | explorer.exe 重启（进程被杀拉起） | 自动重挂 WorkerW，位置/状态无感 |
 | C5 | 系统重启 | 开机自启（若开启），从 DB+JSON 完整恢复 |
@@ -112,7 +132,8 @@
   autostart 插件 + HKCU Run；winreg 右键菜单 + --organize CLI；OpenAI 兼容 API 语义分类（严格 JSON/组名/路径校验）；
   history.jsonl 周报聚合。**selftest 31/31**；AI 单测 4/4；真机网络速率、自启/右键、AI mock、周报均通过。
   竞品对比（含 WinMac/Fences/Nimi Places/DropIt/WinDirStat/btop 等）见 RESEARCH-competitive.md。
-- ⏳ 待办：年龄/大小规则、天气倒计时、剪贴板历史、Dock/Spotlight/Control Center、WGC 真实背景玻璃。
+- ✅ Native v2（2026-11-28）：Win32 + tiny-skia 单进程原生 Shell、Dock/Search/Control Center、九页设置、WGC worker + wallpaper fallback、全量兼容/回滚/发布门禁。
+- ⏳ 后续：年龄/大小规则、天气倒计时、剪贴板历史、更多桌面组件。
 - ✅ v0.6（2026-11-26）：**桌面自动归档（opt-in）+ 托盘/全局快捷键 + 资讯雷达**。
   监听改为 `WatchState{baseline,pending}`：基线文件永不自动搬走（初版曾把 354 个历史文件全部搬走，
   已 journal 复原 354/354 并新增 `--undo-all-offline` 救援入口，记录见 PLAN-v0.6.md §4）；
@@ -120,9 +141,8 @@
   radar.json(+.bak) 保留 200 条、可转待办、桌面只读卡片。
   **selftest 26/26**、雷达单测 4/4；真机 357 基线零移动 / 新文件 10s 归位 / HN 真实抓取 10 条。
 
-## 6. 非目标（MVP 明确不做）
-Dock/桌面栏、完整音乐播放器（仅留 now-playing 数据接口给 music 组件）、规则 YAML 编辑器、多用户同步、macOS/Linux。
-架构上以"另一个桌面层窗口 + sidecar 进程"接入 M3，不做重构级预留。
+## 6. 非目标（legacy MVP 明确不做；Native v2 已实现其中 Dock/Control Center）
+完整音乐播放器（仅留 now-playing 数据接口）、规则 YAML 可视化编辑器、多用户同步、macOS/Linux。
 
 ## 7. 已知边界（说实话的部分）
 - ~~WorkerW 嵌入是未公开但十年稳定的机制~~ → **S0 实测结论（2026-11-24）：子窗口路线作废**。

@@ -1,0 +1,18 @@
+[package]
+name = "wgc-check"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tiny-skia = "0.12"
+windows = { version = "0.58", features = [
+  "Foundation", "Foundation_Collections", "Graphics_Capture", "Graphics_DirectX",
+  "Graphics_DirectX_Direct3D11", "Media_Control", "Win32_Foundation", "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging",
+  "Win32_Media", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com", "Win32_System_Threading", "Win32_System_WinRT",
+  "Win32_Storage_FileSystem",
+  "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture",
+  "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"
+] }

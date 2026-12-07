@@ -1,0 +1,55 @@
+﻿{
+    "schema_version":  1,
+    "product":  "NestDesk Native",
+    "version":  "v1.1-native",
+    "built_at_utc":  "2026-12-06T22:21:02.7813321+00:00",
+    "executable":  "nestdesk-native.exe",
+    "executable_sha256":  "60d5b3f7cdf5183ed4811e7667b0eea5d9e15c8d79231740f9a97a043237ca50",
+    "files":  [
+                  {
+                      "path":  "LICENSE",
+                      "bytes":  1078,
+                      "sha256":  "1717add2f5c34b061f847066374b05924089b50f8f7440ee130fad1364e552de"
+                  },
+                  {
+                      "path":  "measure.json",
+                      "bytes":  12790,
+                      "sha256":  "d8d01d70a5541f54bd3e211a21cf7049e8aef4ec5a9d4500d7bc25b052f461db"
+                  },
+                  {
+                      "path":  "nestdesk-native.exe",
+                      "bytes":  1947136,
+                      "sha256":  "60d5b3f7cdf5183ed4811e7667b0eea5d9e15c8d79231740f9a97a043237ca50"
+                  },
+                  {
+                      "path":  "NOTICE",
+                      "bytes":  658,
+                      "sha256":  "dac0eec8378cf1645ed4b90dabd39e709cd1aa9b5fb3bd694380b93d07504be3"
+                  },
+                  {
+                      "path":  "RELEASE-NOTES.md",
+                      "bytes":  3767,
+                      "sha256":  "c6c1c83e214c8281f397922347d44d8cd2075292ed85ed8830aee7a3d907f1a1"
+                  },
+                  {
+                      "path":  "THIRD_PARTY_LICENSES/NOTICE.txt",
+                      "bytes":  342,
+                      "sha256":  "f8909138eabe419ba9ba5d7e778d18c02385b72016c76d4853af0bb6c5822d42"
+                  },
+                  {
+                      "path":  "THIRD_PARTY_LICENSES/WINMAC-ATTRIBUTION.json",
+                      "bytes":  1566,
+                      "sha256":  "2fac41e27548086de9b0158438040fb9c1363044cd238494c3de00c7818690cd"
+                  },
+                  {
+                      "path":  "THIRD_PARTY_LICENSES/WinMac-MIT.txt",
+                      "bytes":  1079,
+                      "sha256":  "964b64c8e748531caddbd7e495edac3b0aa17d7193cc2d3388727a60ce105642"
+                  },
+                  {
+                      "path":  "THIRD-PARTY.md",
+                      "bytes":  2064,
+                      "sha256":  "f35021b3224e77ccce28f28d3830094f0b455208403ac1f32028eda3b3fecf78"
+                  }
+              ]
+}

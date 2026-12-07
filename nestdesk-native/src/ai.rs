@@ -2,8 +2,50 @@
 // 结果必须经过严格 JSON 解析 + 组名清洗 + 路径白名单校验，才能进入归档。
 
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+const MAX_API_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct TempFile {
+    path: std::path::PathBuf,
+    armed: bool,
+}
+impl TempFile {
+    fn create(prefix: &str) -> Result<(Self, std::fs::File), String> {
+        for _ in 0..128 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!(
+                "{prefix}-{}-{}-{}.tmp",
+                std::process::id(),
+                nanos,
+                TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            match std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&path)
+            {
+                Ok(f) => return Ok((Self { path, armed: true }, f)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("create temp file failed: {e}")),
+            }
+        }
+        Err("could not allocate unique temp file".into())
+    }
+}
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AiSuggestion {
@@ -12,13 +54,6 @@ pub struct AiSuggestion {
     pub group: String,
     #[serde(default)]
     pub reason: String,
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 /// 规范化 OpenAI 兼容 endpoint。
@@ -38,13 +73,30 @@ pub fn endpoint(base: &str) -> Result<String, String> {
     Ok(b)
 }
 
-/// 通过 PowerShell 发 POST，body 先写临时文件（避免命令行引号与 UTF-8 编码问题）。
-fn http_post_json(url: &str, api_key: &str, body: &str, timeout_secs: u64) -> Result<String, String> {
-    let tmp_body = std::env::temp_dir().join(format!("nestdesk-ai-body-{}-{}.json", std::process::id(), now_ms()));
-    let tmp_out = std::env::temp_dir().join(format!("nestdesk-ai-out-{}-{}.json", std::process::id(), now_ms()));
-    std::fs::write(&tmp_body, body.as_bytes()).map_err(|e| format!("write request body failed: {e}"))?;
+/// 通过 PowerShell 发 POST。请求/响应均使用唯一 create_new 临时文件；响应边接收边
+/// 限制 4MiB，Rust 侧再流式复核。密钥只通过 stdin 传递，不进入命令行或日志。
+fn http_post_json(
+    url: &str,
+    api_key: &str,
+    body: &str,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    use std::io::Write;
+    let (_tmp_body, mut body_file) = TempFile::create("nestdesk-ai-body")?;
+    body_file
+        .write_all(body.as_bytes())
+        .map_err(|e| format!("write request body failed: {e}"))?;
+    body_file
+        .flush()
+        .map_err(|e| format!("flush request body failed: {e}"))?;
+    body_file
+        .sync_all()
+        .map_err(|e| format!("sync request body failed: {e}"))?;
+    drop(body_file);
+    let (_tmp_out, out_file) = TempFile::create("nestdesk-ai-out")?;
+    drop(out_file);
     let script = format!(
-        "$ProgressPreference='SilentlyContinue'; $u=[Console]::In.ReadLine(); $k=[Console]::In.ReadLine(); $f=[Console]::In.ReadLine(); $o=[Console]::In.ReadLine(); try {{ $json=[IO.File]::ReadAllText($f,[Text.Encoding]::UTF8); $h=@{{}}; if($k -ne ''){{ $h['Authorization']='Bearer '+$k }}; Invoke-WebRequest -Uri $u -Method Post -Headers $h -ContentType 'application/json; charset=utf-8' -Body $json -OutFile $o -UseBasicParsing -TimeoutSec {timeout_secs} }} catch {{ exit 3 }}"
+        "$ProgressPreference='SilentlyContinue'; Add-Type -AssemblyName System.Net.Http; $u=[Console]::In.ReadLine(); $k=[Console]::In.ReadLine(); $f=[Console]::In.ReadLine(); $o=[Console]::In.ReadLine(); try {{ $s=[IO.File]::OpenRead($f); $content=[System.Net.Http.StreamContent]::new($s); $content.Headers.ContentType=[System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8'); $req=[System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post,$u); $req.Content=$content; if($k -ne ''){{ $req.Headers.Authorization=[System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$k) }}; $h=New-Object System.Net.Http.HttpClientHandler; if($u.StartsWith('http://127.0.0.1:') -or $u.StartsWith('http://localhost:') -or $u.StartsWith('https://127.0.0.1:') -or $u.StartsWith('https://localhost:')){{ $h.UseProxy=$false }}; $c=New-Object System.Net.Http.HttpClient($h); $r=$c.SendAsync($req,[System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult(); if(-not $r.IsSuccessStatusCode){{exit 4}}; $i=$r.Content.ReadAsStreamAsync().GetAwaiter().GetResult(); $out=[IO.File]::Create($o); $b=New-Object byte[] 65536; $total=0L; while(($n=$i.Read($b,0,$b.Length)) -gt 0){{ $total += $n; if($total -gt {MAX_API_RESPONSE_BYTES}){{ exit 5 }}; $out.Write($b,0,$n) }}; $out.Dispose(); $i.Dispose(); $s.Dispose(); $c.Dispose() }} catch {{ exit 3 }}"
     );
     let mut child = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
@@ -53,15 +105,23 @@ fn http_post_json(url: &str, api_key: &str, body: &str, timeout_secs: u64) -> Re
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("spawn failed: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        // 密钥只通过 stdin 传递，不进日志/命令行
-        let _ = writeln!(stdin, "{url}");
-        let _ = writeln!(stdin, "{api_key}");
-        let _ = writeln!(stdin, "{}", tmp_body.to_string_lossy());
-        let _ = writeln!(stdin, "{}", tmp_out.to_string_lossy());
+    {
+        let Some(mut stdin) = child.stdin.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("stdin unavailable".into());
+        };
+        if let Err(e) = writeln!(stdin, "{url}")
+            .and_then(|_| writeln!(stdin, "{api_key}"))
+            .and_then(|_| writeln!(stdin, "{}", _tmp_body.path.display()))
+            .and_then(|_| writeln!(stdin, "{}", _tmp_out.path.display()))
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("write API input failed: {e}"));
+        }
     }
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs + 10);
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.saturating_add(10));
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
@@ -75,24 +135,31 @@ fn http_post_json(url: &str, api_key: &str, body: &str, timeout_secs: u64) -> Re
             }
             Err(e) => {
                 let _ = child.kill();
-                let _ = std::fs::remove_file(&tmp_body);
-                let _ = std::fs::remove_file(&tmp_out);
+                let _ = child.wait();
                 return Err(format!("wait failed: {e}"));
             }
         }
     };
-    let ok = matches!(status, Some(s) if s.success());
-    let _ = std::fs::remove_file(&tmp_body);
-    if !ok {
-        let _ = std::fs::remove_file(&tmp_out);
+    if !matches!(status, Some(s) if s.success()) {
         return Err(match status {
             None => "API 请求超时".into(),
+            Some(s) if s.code() == Some(5) => "API response exceeds 4MiB limit".into(),
             Some(s) => format!("API 请求失败（退出码 {:?}）", s.code()),
         });
     }
-    let text = std::fs::read_to_string(&tmp_out).map_err(|e| format!("读取 API 响应失败: {e}"))?;
-    let _ = std::fs::remove_file(&tmp_out);
-    Ok(text)
+    read_api_response(&_tmp_out.path)
+}
+
+fn read_api_response(path: &Path) -> Result<String, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("读取 API 响应失败: {e}"))?;
+    let mut bytes = Vec::with_capacity(MAX_API_RESPONSE_BYTES.min(1 << 20));
+    file.take(MAX_API_RESPONSE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("读取 API 响应失败: {e}"))?;
+    if bytes.len() > MAX_API_RESPONSE_BYTES {
+        return Err("API response exceeds 4MiB limit".into());
+    }
+    String::from_utf8(bytes).map_err(|e| format!("API 响应不是 UTF-8: {e}"))
 }
 
 /// 从模型回复中提取 assignments JSON：兼容 ```json 围栏、数组或 {"assignments":[...]}。
@@ -133,9 +200,12 @@ pub fn extract_assignments(content: &str) -> Vec<serde_json::Value> {
 }
 
 /// 解析 OpenAI 响应，返回文件名 → 组名建议。
-pub fn parse_openai_response(response: &str, allowed: &[(String, String)]) -> Result<Vec<AiSuggestion>, String> {
-    let root: serde_json::Value = serde_json::from_str(response)
-        .map_err(|e| format!("API 响应不是合法 JSON: {e}"))?;
+pub fn parse_openai_response(
+    response: &str,
+    allowed: &[(String, String)],
+) -> Result<Vec<AiSuggestion>, String> {
+    let root: serde_json::Value =
+        serde_json::from_str(response).map_err(|e| format!("API 响应不是合法 JSON: {e}"))?;
     let content = root
         .get("choices")
         .and_then(|c| c.get(0))
@@ -149,14 +219,22 @@ pub fn parse_openai_response(response: &str, allowed: &[(String, String)]) -> Re
     }
     let mut out = Vec::new();
     for item in items {
-        let path = item.get("path").and_then(|x| x.as_str())
+        let path = item
+            .get("path")
+            .and_then(|x| x.as_str())
             .or_else(|| item.get("name").and_then(|x| x.as_str()))
             .unwrap_or("");
         let group_raw = item.get("group").and_then(|x| x.as_str()).unwrap_or("其他");
-        let reason = item.get("reason").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let reason = item
+            .get("reason")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
         if let Some((full_path, name)) = allowed.iter().find(|(fp, n)| {
             // 模型既可返回完整路径，也可只返回文件名
-            fp == path || n == path || Path::new(n).file_name().and_then(|x| x.to_str()) == Some(path)
+            fp == path
+                || n == path
+                || Path::new(n).file_name().and_then(|x| x.to_str()) == Some(path)
         }) {
             out.push(AiSuggestion {
                 path: full_path.clone(),
@@ -173,7 +251,12 @@ pub fn parse_openai_response(response: &str, allowed: &[(String, String)]) -> Re
 }
 
 /// 调 OpenAI 兼容 API，对给定文件清单做语义分类。
-pub fn classify(base_url: &str, api_key: &str, model: &str, files: &[(String, String)]) -> Result<Vec<AiSuggestion>, String> {
+pub fn classify(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    files: &[(String, String)],
+) -> Result<Vec<AiSuggestion>, String> {
     if files.is_empty() {
         return Err("桌面没有可分析的文件".into());
     }
@@ -208,16 +291,31 @@ mod tests {
 
     fn files() -> Vec<(String, String)> {
         vec![
-            ("C:/Users/x/Desktop/实习报告.pdf".into(), "实习报告.pdf".into()),
-            ("C:/Users/x/Desktop/IMG_001.PNG".into(), "IMG_001.PNG".into()),
+            (
+                "C:/Users/x/Desktop/实习报告.pdf".into(),
+                "实习报告.pdf".into(),
+            ),
+            (
+                "C:/Users/x/Desktop/IMG_001.PNG".into(),
+                "IMG_001.PNG".into(),
+            ),
         ]
     }
 
     #[test]
     fn endpoint_normalization() {
-        assert_eq!(endpoint("http://localhost:3065").unwrap(), "http://localhost:3065/v1/chat/completions");
-        assert_eq!(endpoint("http://localhost:3065/v1").unwrap(), "http://localhost:3065/v1/chat/completions");
-        assert_eq!(endpoint("http://localhost:3065/v1/chat/completions").unwrap(), "http://localhost:3065/v1/chat/completions");
+        assert_eq!(
+            endpoint("http://localhost:3065").unwrap(),
+            "http://localhost:3065/v1/chat/completions"
+        );
+        assert_eq!(
+            endpoint("http://localhost:3065/v1").unwrap(),
+            "http://localhost:3065/v1/chat/completions"
+        );
+        assert_eq!(
+            endpoint("http://localhost:3065/v1/chat/completions").unwrap(),
+            "http://localhost:3065/v1/chat/completions"
+        );
     }
 
     #[test]
@@ -242,5 +340,81 @@ mod tests {
         let resp = r#"{"choices":[{"message":{"content":"{\"assignments\":[{\"name\":\"IMG_001.PNG\",\"group\":\"图片\"}]}"}}]}"#;
         let out = parse_openai_response(resp, &files()).unwrap();
         assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn rust_response_reader_enforces_limit_and_utf8() {
+        use std::io::Write;
+
+        let (oversized, mut file) = TempFile::create("nestdesk-ai-limit-test").unwrap();
+        file.write_all(&vec![b'x'; MAX_API_RESPONSE_BYTES + 1])
+            .unwrap();
+        drop(file);
+        assert!(read_api_response(&oversized.path)
+            .unwrap_err()
+            .contains("exceeds"));
+
+        let (valid, mut file) = TempFile::create("nestdesk-ai-valid-test").unwrap();
+        file.write_all(b"{\"ok\":true}").unwrap();
+        drop(file);
+        assert_eq!(read_api_response(&valid.path).unwrap(), "{\"ok\":true}");
+    }
+
+    #[test]
+    #[ignore = "requires a responsive Windows PowerShell HTTP stack; run explicitly on a clean host"]
+    fn http_post_rejects_oversized_response() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(pair) => break pair,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if std::time::Instant::now() >= deadline {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    Err(error) => panic!("accept failed: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = stream.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..n]);
+                if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let body = vec![b'x'; 4 * 1024 * 1024 + 1];
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        let result = http_post_json(
+            &format!("http://{addr}/v1/chat/completions"),
+            "dummy-key",
+            "{}",
+            2,
+        );
+        server.join().unwrap();
+        let err = result.expect_err("oversized API response must be rejected");
+        assert!(err.contains("exceeds"), "wrong failure reason: {err}");
     }
 }

@@ -43,7 +43,9 @@ pub struct FileTimeT {
     pub hi: u32,
 }
 impl FileTimeT {
-    fn u64(&self) -> u64 { ((self.hi as u64) << 32) | self.lo as u64 }
+    fn u64(&self) -> u64 {
+        ((self.hi as u64) << 32) | self.lo as u64
+    }
 }
 
 #[link(name = "user32")]
@@ -64,19 +66,29 @@ unsafe extern "system" {
     fn GetSystemTimes(idle: *mut FileTimeT, kernel: *mut FileTimeT, user: *mut FileTimeT) -> i32;
     fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
     fn GetSystemPowerStatus(sps: *mut SystemPowerStatus) -> i32;
-    fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
+    fn GetDiskFreeSpaceExW(
+        dir: *const u16,
+        free_to_caller: *mut u64,
+        total: *mut u64,
+        total_free: *mut u64,
+    ) -> i32;
     fn GetActiveProcessorCount(group_number: u16) -> u32;
 }
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
-    fn NtQuerySystemInformation(class: u32, buffer: *mut c_void, length: u32, return_length: *mut u32) -> i32;
+    fn NtQuerySystemInformation(
+        class: u32,
+        buffer: *mut c_void,
+        length: u32,
+        return_length: *mut u32,
+    ) -> i32;
 }
 
 #[link(name = "iphlpapi")]
 unsafe extern "system" {
-    fn GetNumberOfInterfaces(count: *mut u32) -> u32;
-    fn GetIfEntry(row: *mut c_void) -> u32;
+    fn GetIfTable2(table: *mut *mut c_void) -> u32;
+    fn FreeMibTable(mem: *mut c_void);
 }
 
 #[link(name = "dwmapi")]
@@ -132,12 +144,20 @@ pub fn message_box(text: &str, caption: &str) {
     unsafe {
         let t: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let c: Vec<u16> = caption.encode_utf16().chain(std::iter::once(0)).collect();
-        MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x40 /* MB_ICONINFORMATION */);
+        MessageBoxW(
+            std::ptr::null_mut(),
+            t.as_ptr(),
+            c.as_ptr(),
+            0x40, /* MB_ICONINFORMATION */
+        );
     }
 }
 
 /// 安全包装：判断 HWND 是否仍存活（用于清理 STYLED 死条目）。
-pub fn is_window(h: HWND) -> bool {
+///
+/// # Safety
+/// `h` 必须是当前进程创建或拥有的 HWND；销毁并发调用可能造成非原子判断。
+pub unsafe fn is_window(h: HWND) -> bool {
     unsafe { !h.is_null() && IsWindow(h) != 0 }
 }
 
@@ -149,11 +169,27 @@ pub unsafe fn repin_if_needed(h: HWND) {
         }
         if IsIconic(h) != 0 {
             ShowWindow(h, SW_SHOWNOACTIVATE);
-            SetWindowPos(h, 1 as HWND, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(
+                h,
+                1 as HWND,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
             return;
         }
         if GetWindow(h, 1 /* GW_HWNDLAST */) != h {
-            SetWindowPos(h, 1 as HWND, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(
+                h,
+                1 as HWND,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
 }
@@ -199,49 +235,98 @@ pub fn cpu_cores() -> Vec<f32> {
                     let di = (cur.idle as u64).saturating_sub(pi);
                     let dt = ((cur.kernel as u64).saturating_add(cur.user as u64))
                         .saturating_sub(pk.saturating_add(pu));
-                    let usage = if dt == 0 { 0.0 } else { 1.0 - (di as f64 / dt as f64) };
+                    let usage = if dt == 0 {
+                        0.0
+                    } else {
+                        1.0 - (di as f64 / dt as f64)
+                    };
                     v.push(usage.clamp(0.0, 1.0) as f32);
                 }
                 v
             }
             _ => vec![0.0; n],
         };
-        *prev = Some(buf.iter().map(|x| (x.idle as u64, x.kernel as u64, x.user as u64)).collect());
+        *prev = Some(
+            buf.iter()
+                .map(|x| (x.idle as u64, x.kernel as u64, x.user as u64))
+                .collect(),
+        );
         out
     }
 }
 
-static NET_PREV: Mutex<Option<(std::time::Instant, HashMap<u32, (u32, u32)>)>> = Mutex::new(None);
+static NET_PREV: Mutex<Option<(std::time::Instant, HashMap<u32, (u64, u64)>)>> = Mutex::new(None);
 
-/// 按 MIB_IFROW 的 DWORD 偏移读字段，避免 Rust 结构体对齐与实际 Windows 布局不一致。
-fn dword_at(buf: &[u8], off: usize) -> u32 {
-    u32::from_ne_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MibIfRow2 {
+    interface_luid: u64,
+    interface_index: u32,
+    interface_guid: [u8; 16],
+    alias: [u16; 257],
+    description: [u16; 257],
+    physical_address_length: u32,
+    physical_address: [u8; 32],
+    permanent_physical_address: [u8; 32],
+    mtu: u32,
+    if_type: u32,
+    tunnel_type: u32,
+    media_type: u32,
+    physical_medium_type: u32,
+    access_type: u32,
+    direction_type: u32,
+    interface_and_oper_status_flags: u8,
+    oper_status: u32,
+    admin_status: u32,
+    media_connect_state: u32,
+    network_guid: [u8; 16],
+    connection_type: u32,
+    transmit_link_speed: u64,
+    receive_link_speed: u64,
+    in_octets: u64,
+    in_ucast_pkts: u64,
+    in_nucast_pkts: u64,
+    in_discards: u64,
+    in_errors: u64,
+    in_unknown_protos: u64,
+    in_ucast_octets: u64,
+    in_multicast_octets: u64,
+    in_broadcast_octets: u64,
+    out_octets: u64,
+    out_ucast_pkts: u64,
+    out_nucast_pkts: u64,
+    out_discards: u64,
+    out_errors: u64,
+    out_ucast_octets: u64,
+    out_multicast_octets: u64,
+    out_broadcast_octets: u64,
+    out_qlen: u64,
 }
 
-/// 网络速率（下载 B/s, 上传 B/s）。过滤 loopback 与未启用网卡；首次调用返回 0。
-/// 用 GetIfEntry 逐接口读取，避开 GetIfTable 在 Windows 11 上返回扩展行布局的兼容问题。
+/// 网络速率（下载 B/s, 上传 B/s）。GetIfTable2 提供真实 InterfaceIndex 与 64 位计数器；
+/// 过滤 loopback、未启用和未连接接口。首次调用返回 0。
 pub fn net_rates() -> (u64, u64) {
     unsafe {
-        let mut count = 0u32;
-        if GetNumberOfInterfaces(&mut count) != 0 || count == 0 || count > 4096 {
+        let mut table: *mut c_void = std::ptr::null_mut();
+        if GetIfTable2(&mut table) != 0 || table.is_null() {
             return (0, 0);
         }
-        let mut cur: HashMap<u32, (u32, u32)> = HashMap::new();
-        for index in 1..=count {
-            // MIB_IFROW 当前布局含 bDescr[256]，给足 2048 字节；API 按 dwIndex 选择接口
-            let mut row = vec![0u8; 2048];
-            row[512..516].copy_from_slice(&index.to_ne_bytes());
-            let rc = GetIfEntry(row.as_mut_ptr() as *mut c_void);
-            if rc != 0 {
+        let count = *(table as *const u32) as usize;
+        let rows = if count > 4096 {
+            FreeMibTable(table);
+            return (0, 0);
+        } else {
+            std::slice::from_raw_parts((table as *const u8).add(8) as *const MibIfRow2, count)
+        };
+        let mut cur: HashMap<u32, (u64, u64)> = HashMap::new();
+        for row in rows {
+            if row.if_type == 24 || row.admin_status != 1 || row.oper_status != 4 {
                 continue;
             }
-            let if_type = dword_at(&row, 516);
-            // GetIfEntry 返回 INTERNAL_IF_OPER_STATUS，枚举值与公开 IF_OPER_STATUS 不同；
-            // 未启用接口计数不变，无需过滤 oper_status，只排除软件 loopback。
-            if if_type != 24 {
-                cur.insert(index, (dword_at(&row, 552), dword_at(&row, 576)));
-            }
+            cur.insert(row.interface_index, (row.in_octets, row.out_octets));
         }
+        FreeMibTable(table);
+
         let now = std::time::Instant::now();
         let mut prev = NET_PREV.lock().unwrap_or_else(|e| e.into_inner());
         let (down, up) = match prev.as_ref() {
@@ -251,9 +336,8 @@ pub fn net_rates() -> (u64, u64) {
                 let mut u = 0u64;
                 for (idx, &(ci, co)) in &cur {
                     if let Some(&(pi, po)) = p.get(idx) {
-                        // 32 位计数器回绕：用 wrapping_sub 还原正增量
-                        d += ci.wrapping_sub(pi) as u64;
-                        u += co.wrapping_sub(po) as u64;
+                        d += ci.saturating_sub(pi);
+                        u += co.saturating_sub(po);
                     }
                 }
                 ((d as f64 / secs) as u64, (u as f64 / secs) as u64)
@@ -280,7 +364,11 @@ pub fn cpu_usage() -> f64 {
             Some((pi, pk, pu)) => {
                 let di = i.saturating_sub(pi);
                 let dt = (k.saturating_add(u)).saturating_sub(pk + pu);
-                if dt == 0 { 0.0 } else { 1.0 - (di as f64 / dt as f64) }
+                if dt == 0 {
+                    0.0
+                } else {
+                    1.0 - (di as f64 / dt as f64)
+                }
             }
             None => 0.0,
         };
@@ -289,20 +377,53 @@ pub fn cpu_usage() -> f64 {
     }
 }
 
+fn disk_free_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    if raw.starts_with("\\\\?\\")
+        && raw
+            .as_bytes()
+            .get(4)
+            .map(|b| b.is_ascii_alphabetic())
+            .unwrap_or(false)
+        && raw.as_bytes().get(5) == Some(&b':')
+    {
+        return format!("{}:\\", raw.as_bytes()[4] as char);
+    }
+    if raw.starts_with("\\\\") {
+        let mut parts = raw.split('\\').filter(|s| !s.is_empty());
+        if let (Some(server), Some(share)) = (parts.next(), parts.next()) {
+            return format!("\\\\{server}\\{share}\\");
+        }
+    }
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return format!("{}:\\", bytes[0] as char);
+    }
+    if raw.is_empty() {
+        "C:\\".into()
+    } else {
+        raw
+    }
+}
+
 /// 路径所在卷的容量：(总容量, 可用容量) 字节。
-/// 用 GetDiskFreeSpaceExW 而不是 GetDiskFreeSpaceW：前者返回 64 位、支持 >2TB 卷与 UNC。
+/// UNC 路径保留 `\\server\share\` 根，避免把共享目录误传成文件路径。
 pub fn disk_free(path: &std::path::Path) -> Option<(u64, u64)> {
     unsafe {
-        // 取盘符根（"E:\\"）：API 要求目录路径，子目录同样接受，用根更稳
-        let root = path.components().next()
-            .map(|c| c.as_os_str().to_string_lossy().to_string())
-            .filter(|s| s.len() >= 2)
-            .unwrap_or_else(|| "C:\\".to_string());
-        let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+        let wide: Vec<u16> = disk_free_path(path)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let mut free_to_caller: u64 = 0;
         let mut total: u64 = 0;
         let mut total_free: u64 = 0;
-        if GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_to_caller, &mut total, &mut total_free) == 0 {
+        if GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_to_caller,
+            &mut total,
+            &mut total_free,
+        ) == 0
+        {
             return None;
         }
         Some((total, free_to_caller))
@@ -312,8 +433,13 @@ pub fn disk_free(path: &std::path::Path) -> Option<(u64, u64)> {
 /// (总内存, 可用内存) 字节
 pub fn memory() -> Option<(u64, u64)> {
     unsafe {
-        let mut m = MemoryStatusEx { dw_length: std::mem::size_of::<MemoryStatusEx>() as u32, ..Default::default() };
-        if GlobalMemoryStatusEx(&mut m) == 0 { return None; }
+        let mut m = MemoryStatusEx {
+            dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+            ..Default::default()
+        };
+        if GlobalMemoryStatusEx(&mut m) == 0 {
+            return None;
+        }
         Some((m.ull_total_phys, m.ull_avail_phys))
     }
 }
@@ -322,12 +448,45 @@ pub fn memory() -> Option<(u64, u64)> {
 pub fn battery() -> Option<(u8, bool, bool)> {
     unsafe {
         let mut s = SystemPowerStatus::default();
-        if GetSystemPowerStatus(&mut s) == 0 { return None; }
-        if s.battery_life_percent == 255 { return None; }
+        if GetSystemPowerStatus(&mut s) == 0 {
+            return None;
+        }
+        if s.battery_life_percent == 255 {
+            return None;
+        }
         Some((
             s.battery_life_percent,
             s.ac_line_status == 1,
             (s.battery_flag & 0x08) == 0x08, // bit3 = charging
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{disk_free_path, net_rates};
+    use std::path::Path;
+
+    #[test]
+    fn disk_free_input_keeps_unc_share_root_and_drive_slash() {
+        assert_eq!(
+            disk_free_path(Path::new(r"\\server\share\dir\file.txt")),
+            r"\\server\share\"
+        );
+        assert_eq!(
+            disk_free_path(Path::new(r"\\server\share")),
+            r"\\server\share\"
+        );
+        assert_eq!(disk_free_path(Path::new("E:")), "E:\\");
+        assert_eq!(disk_free_path(Path::new(r"E:\dir\file.txt")), r"E:\");
+    }
+
+    #[test]
+    fn net_rates_uses_real_interface_table_without_invalid_reads() {
+        let first = net_rates();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = net_rates();
+        assert!(first.0 < u64::MAX && first.1 < u64::MAX);
+        assert!(second.0 < u64::MAX && second.1 < u64::MAX);
     }
 }

@@ -1,6 +1,50 @@
 # 归巢 NestDesk
 
-Windows 桌面分区收纳 + 改装小组件 + **一键复原**（自用 MVP v0.9）
+Windows 桌面分区收纳 + 改装小组件 + **一键复原**（Native v2 当前版本，legacy v0.9 见下文）
+
+## Native v2（当前版本，2026-12-07）
+
+- **单进程原生 Shell**：Win32 layered windows + tiny-skia，无 WebView2/Electron；Desktop、Dock、Overlay 三个 HWND。
+- **完整原生交互**：六张桌面卡、Dock Lite、统一搜索、文本输入、Control Center、九页设置、托盘与全局快捷键。
+- **文件安全核心**：沿用 v0.9 的 JSONL journal、no-overwrite、copy→SHA-256→delete、跨进程锁、监听基线保护、二次确认全部复原。
+- **原生功能页**：规则/YAML、事务批次勾选复原、SHA-256 查重、squarify treemap、AI 分类确认、近 7 天周报、雷达定时调度。
+- **系统集成**：`Ctrl+Alt+N/H/Z/F`、HKCU 自启、Explorer 右键「整理到归巢」、全屏自动暂停；永不修改任务栏。
+- **媒体与真实像素频谱**：控制中心显示 Windows 当前媒体会话曲名/艺人，支持上一首、播放/暂停、下一首；播放时通过 WASAPI loopback 分析系统输出 PCM 并渲染 24 频带像素柱，暂停或关闭控制中心后停止采集。无播放会话时按钮禁用；扬声器/格式不可用时显示降级状态。频谱采集只在可见控制中心且媒体会话播放中启动。
+- **文件归档预演**：收件箱按钮、文件/URL 拖入和托盘收取都会先显示逐项计划（分类、目标路径、预计大小、重名改名或跳过原因）；预览不移动、不创建归档目录、不写 journal。确认后才调用原事务归档，取消/ESC 不改文件。
+- **视觉与交互一致性**：八主题统一选中/hover/focus 前景色，强调色上自动选择黑/白文字；设置、搜索、预演与确认按钮使用同一套状态 token。八主题正文、辅助文字和选中面对比度有自动门禁。
+- **事务复原报告**：事务页显示每批字节数、最近三批摘要，以及上次复原项数、字节、改名数、剩余批次和 missing/conflict 原因；收件箱保留“撤销上批/全部复原”入口。
+- **DPI 与输入可靠性**：进程入口即启用 Per-Monitor V2，`--doctor` 报告真实系统 DPI 与物理显示器矩形；软件渲染保持 1:1 物理像素，避免 150% 缩放时裁切。鼠标消息不再重复做 `ScreenToClient`，窗口不在 `(0,0)` 时点击/悬停仍准确。
+- **只读诊断**：`nestdesk-native.exe --doctor` 输出数据目录、共享文件、journal 行数、设置解析、显示器与 DPI；不创建、修复或轮转任何数据文件。
+- **网盘下载交接**：独立安装 [GeZi-downloader](https://github.com/huaotem-bot/GeZi-downloader)，在 GeZi 设置下载目录为 `%APPDATA%\\NestDesk\\DownloadStaging`；下载完成后点击收件箱“导入下载”，先预演再确认，归档继续可一键复原。NestDesk 不捆绑 GeZi，也不链接其 AGPL 代码；仅通过普通目录交换文件。
+- **壁纸切换与自定义**：设置页内置“系统 / 极光 / 暮色 / 流彩 / 网格”五种壁纸；支持通过 Windows 文件对话框选择 PNG/JPEG/BMP/WebP/TIFF，自定义图片会复制到 `%APPDATA%\NestDesk\wallpapers` 内容寻址存储，最多 32MiB，损坏或缺失时自动回退渐变，不修改系统壁纸。
+- **玻璃**：卡片尺寸局部合成 + 1/4 分辨率背景模糊缓存；wallpaper fallback 解码上限 1280×720，降低首帧开销。WGC live capture 已实现为独立 worker，但本机实测会额外创建约 30 个系统线程并超过 120MB，因此默认使用 wallpaper frost；需要真背景时设置 `NESTDESK_ENABLE_WGC=1`，超过 12 线程会自动降级。
+
+### 运行
+
+```powershell
+nestdesk-native/target/release/nestdesk-native.exe --ui
+nestdesk-native/target/release/nestdesk-native.exe --doctor
+nestdesk-native/target/release/nestdesk-native.exe --compat-selftest
+nestdesk-native/target/release/nestdesk-native.exe --export-bundle . --data-dir "$env:APPDATA\NestDesk"
+```
+
+### 当前代码资源验收（Windows 11 22631，2026-12-07；90s warm-up + 30s stable window）
+
+| 指标 | 实测 | 预算 |
+|---|---:|---:|
+| release exe | 1.86 MB | <10 MB |
+| 首帧 | 628 ms（5 次启动中位数） | <800 ms |
+| 稳定 Private Bytes | 55.9 MiB | <120 MB |
+| 稳定 Working Set | 73.8 MiB | <140 MB |
+| 稳定空闲 CPU | 0.311% 单核 | <1% |
+| 稳定线程峰值 | 8 | <=12 |
+| 句柄 | 无单调增长（120s 窗口） | 60min 无单调增长 |
+
+验证：当前源码 `cargo test --offline --all-targets -- --test-threads=1` **220 通过 / 0 失败 / 2 个 PowerShell HTTP 集成用例默认忽略**；`cargo clippy --offline --all-targets -- -D warnings` 与 `cargo fmt --all -- --check` 通过。文件安全、兼容性与旧 release 门禁记录见 `RELEASE-v1.0-native.md`，新包证据见 `RELEASE-v1.1-native.md`。本次 WASAPI loopback 已通过 Windows API 编译和合成样本 DSP 测试；当前环境没有活动播放会话，真实硬件音频响应尚未采集验证。
+
+---
+
+## v0.9 及以前（legacy，供参考）
 
 ## v0.9 新增：边缘折射 + 每核/网络 + 自启/右键 + AI 分类/周报
 
@@ -145,7 +189,29 @@ alpha=60 经 GetLayeredWindowAttributes 回读验证 =60。
 2 秒钉扎循环（Win+D/最小化自动回魂）——即 Fences 的同款窗口层；
 文件操作全部过 journal（JSONL），复原=逆序回放，从不动真图标、从不清注册表。
 
-## 开发运行
+## Native v2 开发运行（当前）
+```bash
+cd nestdesk-native
+cargo run --offline -- --ui
+cargo test --offline --all-targets -- --test-threads=1
+cargo clippy --offline --all-targets -- -D warnings
+cargo build --offline --release
+```
+
+### 验收与证据脚本
+
+所有 GUI 验收脚本使用独立 `%APPDATA%` profile，并写入 `auto_watch=false`、`radar.enabled=false`，不会移动真实桌面文件或抓取真实雷达源。
+
+```powershell
+tools/test-s5-cli.ps1 -Exe F:\dev-cache\nestdesk-target\release\nestdesk-native.exe -SkipBuild
+tools/capture-theme-gallery.ps1 -Exe F:\dev-cache\nestdesk-target\release\nestdesk-native.exe -OutDir F:\dev-cache\nestdesk-target\theme-gallery
+tools/capture-transaction-report.ps1 -Exe F:\dev-cache\nestdesk-target\release\nestdesk-native.exe -OutDir F:\dev-cache\nestdesk-target\transaction-report
+tools/capture-window-evidence.ps1 -Exe F:\dev-cache\nestdesk-target\release\nestdesk-native.exe -OutDir F:\dev-cache\nestdesk-target\window-evidence
+tools/measure-native.ps1 -Exe F:\dev-cache\nestdesk-target\release\nestdesk-native.exe -Seconds 120 -WarmupSeconds 90 -Out F:\dev-cache\nestdesk-target\measure.json
+tools/package-native-release.ps1 -Version v1.1-native
+```
+
+## Legacy v0.9 开发运行（参考）
 ```bash
 cd nestdesk-app
 npm install            # 国内镜像：见 .npmrc（npmmirror）；cargo 走 rsproxy（~/.cargo/config.toml）
@@ -155,15 +221,15 @@ npm run tauri build    # 发布 exe
 
 ## 自检（不碰真实桌面，纯 temp 目录，跑完自清）
 ```bash
-cargo run --bin nestdesk-app --manifest-path src-tauri/Cargo.toml -- --selftest
+# Native v2
+cargo run --offline --release --manifest-path nestdesk-native/Cargo.toml -- --selftest
+cargo run --offline --release --manifest-path nestdesk-native/Cargo.toml -- --compat-selftest
+
+# Legacy v0.9
+cargo run --bin nestdesk-app --manifest-path nestdesk-app/src-tauri/Cargo.toml -- --selftest
 ```
-覆盖 **31 项**断言：批量归档、7 类扩展名分类（含大写/未知/中文文件名）、跨批同名冲突 (2) 后缀、
-已删文件的 missing 报告、全部复原字节级一致、幂等重复复原、undo_last 批次粒度、
-智能推荐、勾选批次复原、查重归档可复原、URL 下载 undo 撤销下载、YAML 导出→导入往返、
-YAML 拒绝路径穿越组名、批次分组显示真实组名、
-**监听基线文件不被搬走 / 新文件两轮后收 / 临时文件跳过**、**监听无新文件不产生空批次**、
-**雷达 RSS 解析+关键词过滤 / Atom href / 通用 JSON 字段识别 / 存储 .bak 自愈**、
-**磁盘扫描大小/文件数/扩展名聚合/跳过 node_modules**、**盘符容量 used+free=total**。
+Native v2 的 `--selftest` 覆盖归档/复原/周报/查重/监听/AI/分组/settings 兼容；`--compat-selftest` 覆盖 bundle、损坏恢复、legacy layout 只读迁移与注册表开关恢复。
+Legacy 31 项断言覆盖批量归档、7 类扩展名分类、跨批同名冲突、missing 报告、全部复原字节级一致、幂等复原、智能推荐、批次复原、查重归档、URL 撤销、YAML 往返、监听基线、雷达解析、磁盘扫描与盘符容量。
 
 ## 救援入口（事故急救，不启 GUI）
 ```bash
@@ -181,6 +247,10 @@ NESTDESK_DEMO=1 cargo run --bin nestdesk-app --manifest-path src-tauri/Cargo.tom
 环境变量 `NESTDESK_NOPIN=1` 可关闭桌面层钉扎（调试用）。
 
 ## 目录
+- `nestdesk-native/src/` — Native v2：`app.rs` reducer、`window_host.rs` Win32 宿主、`render/` tiny-skia、`capture/` WGC、`shell/` Dock/搜索/托盘、`ui/` 九页设置
+- `nestdesk-native/tests/` — 数据兼容、journal 安全、性能预算、UI reducer/契约、core worker
+- `release/v1.0-native/` — 绿色发布目录（exe + LICENSE + NOTICE + THIRD-PARTY + THIRD_PARTY_LICENSES/）
+- `release/v1.1-native/` — Phase 2–5 基线绿色发布目录（含 manifest.json 与 measure.json；zip 与 SHA-256 独立存放）；当前源码额外包含壁纸切换/自定义扩展
 - `spike/` — S0 桌面层可行性验证（零依赖裸 Win32 FFI，结论见上级 SPEC.md §7）
 - `nestdesk-app/src-tauri/src/layer.rs` — 桌面层 & 系统信息 FFI（零第三方依赖）
 - `nestdesk-app/src-tauri/src/fs_core.rs` — 归档/分类/journal/复原核心（纯 fs，可独立测试）
@@ -192,3 +262,5 @@ NESTDESK_DEMO=1 cargo run --bin nestdesk-app --manifest-path src-tauri/Cargo.tom
 - 从「以管理员身份运行」的资源管理器拖入会被 Windows UIPI 拦（用「⚡收取桌面」兜底）
 - OneDrive 云端占位文件（文件未落地）会被跳过——journal 机制保证这类操作永远不会丢文件
 - 复原依赖文件未被你自己手动删除/挪走；缺失项会在界面明示而不是假装成功
+- 自定义壁纸保存在本机 `%APPDATA%\NestDesk\wallpapers`，不随现有 bundle 导出/导入迁移；迁移后请重新选择图片。
+- 两个 PowerShell HTTP 集成用例在部分 Windows 主机上会因系统 HTTP 栈/代理行为超时，默认标记 `ignore`；纯 Rust 响应大小/UTF-8 限制回归始终运行。需要时可执行 `cargo test --offline --lib -- --ignored --nocapture` 显式复测。
