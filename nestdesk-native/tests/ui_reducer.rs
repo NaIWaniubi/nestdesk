@@ -27,7 +27,9 @@ fn test_state(tag: &str) -> (PathBuf, AppState) {
         journal: root.join("journal.jsonl"),
         groups: None,
     };
-    let state = AppState::load(&store, cfg).unwrap();
+    let mut state = AppState::load(&store, cfg).unwrap();
+    state.native.onboarding_done = true;
+    state.ui.route = Route::Desktop;
     (root, state)
 }
 

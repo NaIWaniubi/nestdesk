@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::messages::{
@@ -338,6 +338,57 @@ impl WallpaperSettings {
     }
 }
 
+pub const ACCENT_PRESETS: [(u8, u8, u8); 6] = [
+    (10, 132, 255),
+    (24, 210, 176),
+    (124, 92, 255),
+    (255, 74, 160),
+    (255, 157, 92),
+    (255, 212, 0),
+];
+
+pub fn next_accent(current: Option<(u8, u8, u8)>) -> Option<(u8, u8, u8)> {
+    let index = current
+        .and_then(|color| ACCENT_PRESETS.iter().position(|preset| *preset == color))
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    Some(ACCENT_PRESETS[index % ACCENT_PRESETS.len()])
+}
+
+pub fn accent_hex(color: Option<(u8, u8, u8)>) -> String {
+    color
+        .map(|(r, g, b)| format!("#{r:02X}{g:02X}{b:02X}"))
+        .unwrap_or_else(|| "默认".into())
+}
+
+fn default_onboarding_done() -> bool {
+    true
+}
+
+fn deserialize_accent<'de, D>(deserializer: D) -> Result<Option<(u8, u8, u8)>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::Array(values) if values.len() == 3 => {
+            let mut channels = [0u8; 3];
+            let mut valid = true;
+            for (index, value) in values.iter().enumerate() {
+                if let Some(channel) = value.as_u64().filter(|channel| *channel <= u8::MAX as u64) {
+                    channels[index] = channel as u8;
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            valid.then_some((channels[0], channels[1], channels[2]))
+        }
+        _ => None,
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NativeSettings {
@@ -347,6 +398,11 @@ pub struct NativeSettings {
     pub search: SearchSettings,
     pub reduced_motion: bool,
     pub wallpaper: WallpaperSettings,
+    #[serde(default, deserialize_with = "deserialize_accent")]
+    pub accent: Option<(u8, u8, u8)>,
+    pub focus_mode: bool,
+    #[serde(default = "default_onboarding_done")]
+    pub onboarding_done: bool,
 }
 
 impl Default for NativeSettings {
@@ -358,6 +414,9 @@ impl Default for NativeSettings {
             search: SearchSettings::default(),
             reduced_motion: false,
             wallpaper: WallpaperSettings::default(),
+            accent: None,
+            focus_mode: false,
+            onboarding_done: false,
         }
     }
 }
@@ -371,6 +430,9 @@ impl NativeSettings {
             search: self.search.clamped(),
             reduced_motion: self.reduced_motion,
             wallpaper: self.wallpaper.clamped(),
+            accent: self.accent,
+            focus_mode: self.focus_mode,
+            onboarding_done: self.onboarding_done,
         }
     }
 }
@@ -450,6 +512,7 @@ pub enum Route {
     Settings,
     TextInput,
     IngestPreview,
+    Welcome,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -461,6 +524,7 @@ pub enum TextTarget {
     RadarFeed,
     AiBaseUrl,
     AiModel,
+    AccentHex,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -476,8 +540,23 @@ pub enum SettingsTab {
     More,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchAction {
+    OpenSettings,
+    OpenControlCenter,
+    CollectDesktop,
+    UndoLast,
+    ToggleFocus,
+    CycleTheme,
+    CycleWallpaper,
+    PickWallpaper,
+    ResetWallpaper,
+    TogglePause,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SearchResultKind {
+    Action,
     App,
     File,
     NestFile,
@@ -492,6 +571,7 @@ pub enum SearchTarget {
     RevealPath(String),
     ShowTodo(usize),
     OpenRadar(String),
+    Action(SearchAction),
 }
 
 #[derive(Clone, Debug)]
@@ -567,6 +647,8 @@ pub struct UiState {
     pub paused: bool,
     pub auto_paused: bool,
     pub shelf_expanded: HashSet<String>,
+    pub focus_alpha: f32,
+    pub todo_scroll: usize,
 }
 
 impl Default for UiState {
@@ -587,6 +669,8 @@ impl Default for UiState {
             paused: false,
             auto_paused: false,
             shelf_expanded: HashSet::new(),
+            focus_alpha: 1.0,
+            todo_scroll: 0,
         }
     }
 }
@@ -690,12 +774,17 @@ impl AppState {
             .and_then(serde_json::Value::as_str)
             .map(ThemeId::from_config)
             .unwrap_or_default();
+        let native = store.load_native_settings();
         let mut ui = UiState::default();
         ui.control_center.watch_enabled = settings.auto_watch;
         ui.control_center.radar_enabled = settings.radar.enabled;
+        if !native.onboarding_done {
+            ui.route = Route::Welcome;
+        }
+        ui.focus_alpha = if native.focus_mode { 0.0 } else { 1.0 };
         Ok(Self {
             settings,
-            native: store.load_native_settings(),
+            native,
             layout: store.load_native_layout(),
             theme,
             snapshot,
@@ -923,7 +1012,7 @@ impl AppState {
                     result.redraw = true;
                 }
             }
-            Event::Window(WindowEvent::Wheel { delta, .. }) => {
+            Event::Window(WindowEvent::Wheel { delta, target }) => {
                 if self.ui.route == Route::Search && !self.ui.search_results.is_empty() {
                     if delta < 0 {
                         self.ui.selected_search =
@@ -936,6 +1025,19 @@ impl AppState {
                             .unwrap_or(self.ui.search_results.len() - 1);
                     }
                     result.redraw = true;
+                } else if target == WindowTarget::Desktop && !self.todos.is_empty() {
+                    let over_todo = self.desktop_pointer.is_some_and(|point| {
+                        self.hit_card(point.0, point.1) == Some(SurfaceId::Todo)
+                    });
+                    if over_todo {
+                        let max_scroll = self.todos.len() - 1;
+                        if delta < 0 {
+                            self.ui.todo_scroll = (self.ui.todo_scroll + 1).min(max_scroll);
+                        } else if delta > 0 {
+                            self.ui.todo_scroll = self.ui.todo_scroll.saturating_sub(1);
+                        }
+                        result.redraw = true;
+                    }
                 }
             }
             Event::Window(WindowEvent::Char { ch, .. }) => {
@@ -979,6 +1081,13 @@ impl AppState {
                             if self.ui.route == Route::Desktop {
                                 result.effects.push(Effect::CloseOverlay);
                             }
+                        } else if self.ui.route == Route::Welcome {
+                            self.native.onboarding_done = true;
+                            result
+                                .effects
+                                .push(Effect::PersistNativeSettings(self.native.clone()));
+                            self.ui.route = Route::Desktop;
+                            result.effects.push(Effect::CloseOverlay);
                         } else {
                             self.ui.route = Route::Desktop;
                             result.effects.push(Effect::CloseOverlay);
@@ -1066,7 +1175,14 @@ impl AppState {
                 }
             }
             Event::Tick { now_ms: tick_ms } => return self.tick(tick_ms),
-            Event::AnimationTick { .. } => result.redraw = true,
+            Event::AnimationTick { .. } => {
+                if self.native.reduced_motion {
+                    self.ui.focus_alpha = self.focus_target();
+                } else {
+                    self.update_focus_animation();
+                }
+                result.redraw = true;
+            }
             Event::Hotkey(hotkey) => match hotkey {
                 Hotkey::CollectDesktop => self.begin_ingest_preview(
                     CommandPayload::PreviewDesktop,
@@ -1084,8 +1200,18 @@ impl AppState {
                 }
                 Hotkey::OpenSearch => {
                     self.ui.route = Route::Search;
+                    self.ui.search_query.clear();
+                    self.ui.selected_search = 0;
+                    self.refresh_search_results();
                     result.effects.push(Effect::FocusOverlay);
                     result.redraw = true;
+                }
+                Hotkey::ToggleFocus => {
+                    self.apply_overlay_action(
+                        crate::overlay_ui::OverlayAction::ToggleFocus,
+                        now_ms,
+                        &mut result,
+                    );
                 }
             },
             Event::Tray(command) => match command {
@@ -1106,8 +1232,8 @@ impl AppState {
                 TrayCommand::OpenSearch => {
                     self.ui.route = Route::Search;
                     self.ui.search_query.clear();
-                    self.ui.search_results.clear();
                     self.ui.selected_search = 0;
+                    self.refresh_search_results();
                     result.effects.push(Effect::FocusOverlay);
                     result.redraw = true;
                 }
@@ -1233,10 +1359,28 @@ impl AppState {
     }
 
     pub fn is_animating(&self) -> bool {
-        self.ui.drag.is_some()
+        self.ui.drag.is_some() || (self.ui.focus_alpha - self.focus_target()).abs() > 0.01
     }
 
-    fn refresh_search_results(&mut self) {
+    fn focus_target(&self) -> f32 {
+        if self.native.focus_mode {
+            0.0
+        } else {
+            1.0
+        }
+    }
+
+    fn update_focus_animation(&mut self) {
+        let target = self.focus_target();
+        let delta = target - self.ui.focus_alpha;
+        if delta.abs() <= 0.01 {
+            self.ui.focus_alpha = target;
+        } else {
+            self.ui.focus_alpha += delta * 0.24;
+        }
+    }
+
+    pub fn refresh_search_results(&mut self) {
         let apps = crate::shell::app_catalog::cached();
         let sources = crate::shell::search::SearchSources {
             apps: &apps,
@@ -1266,9 +1410,121 @@ impl AppState {
             crate::app::SearchTarget::RevealPath(path) => {
                 result.effects.push(Effect::RevealPath(path))
             }
-            crate::app::SearchTarget::ShowTodo(_) => {}
+            crate::app::SearchTarget::ShowTodo(index) => {
+                let Some(text) = self.todos.get(index).map(|todo| todo.text.clone()) else {
+                    return;
+                };
+                self.ui.todo_scroll = index;
+                if self.native.focus_mode {
+                    self.native.focus_mode = false;
+                    self.ui.focus_alpha = 1.0;
+                    result
+                        .effects
+                        .push(Effect::PersistNativeSettings(self.native.clone()));
+                }
+                if self.layout.cards.values().any(|card| card.z == u32::MAX) {
+                    let mut surfaces: Vec<_> = self.layout.cards.keys().copied().collect();
+                    surfaces.sort_by_key(|surface| self.layout.cards[surface].z);
+                    for (rank, surface) in surfaces.into_iter().enumerate() {
+                        if let Some(card) = self.layout.cards.get_mut(&surface) {
+                            card.z = rank as u32;
+                        }
+                    }
+                }
+                let next_z = self
+                    .layout
+                    .cards
+                    .values()
+                    .map(|card| card.z)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                if let Some(card) = self.layout.cards.get_mut(&SurfaceId::Todo) {
+                    card.z = next_z;
+                    result
+                        .effects
+                        .push(Effect::PersistNativeLayout(self.layout.clamped()));
+                }
+                self.ui.route = Route::Desktop;
+                result.effects.push(Effect::CloseOverlay);
+                self.toast(format!("已定位待办：{text}"), crate::fs_core::now_ms());
+            }
             crate::app::SearchTarget::OpenRadar(link) => {
                 result.effects.push(Effect::OpenPath(link))
+            }
+            crate::app::SearchTarget::Action(action) => {
+                match action {
+                    crate::app::SearchAction::OpenSettings => {
+                        self.ui.route = Route::Settings;
+                        result.effects.push(Effect::FocusOverlay);
+                        result.redraw = true;
+                        return;
+                    }
+                    crate::app::SearchAction::OpenControlCenter => {
+                        self.ui.route = Route::ControlCenter;
+                        result.effects.push(Effect::FocusOverlay);
+                        result.effects.push(
+                            self.submit(CommandPayload::RefreshControlCenter, "control-center"),
+                        );
+                        result.redraw = true;
+                        return;
+                    }
+                    crate::app::SearchAction::CollectDesktop => {
+                        self.begin_ingest_preview(
+                            CommandPayload::PreviewDesktop,
+                            "ingest-preview",
+                            result,
+                        );
+                        return;
+                    }
+                    crate::app::SearchAction::UndoLast => {
+                        result
+                            .effects
+                            .push(self.submit(CommandPayload::UndoLast, "undo"));
+                    }
+                    crate::app::SearchAction::ToggleFocus => {
+                        self.apply_overlay_action(
+                            crate::overlay_ui::OverlayAction::ToggleFocus,
+                            crate::fs_core::now_ms(),
+                            result,
+                        );
+                    }
+                    crate::app::SearchAction::CycleTheme => {
+                        self.apply_overlay_action(
+                            crate::overlay_ui::OverlayAction::CycleTheme,
+                            crate::fs_core::now_ms(),
+                            result,
+                        );
+                    }
+                    crate::app::SearchAction::CycleWallpaper => {
+                        self.apply_overlay_action(
+                            crate::overlay_ui::OverlayAction::CycleWallpaper,
+                            crate::fs_core::now_ms(),
+                            result,
+                        );
+                    }
+                    crate::app::SearchAction::PickWallpaper => {
+                        self.apply_overlay_action(
+                            crate::overlay_ui::OverlayAction::PickWallpaper,
+                            crate::fs_core::now_ms(),
+                            result,
+                        );
+                    }
+                    crate::app::SearchAction::ResetWallpaper => {
+                        self.apply_overlay_action(
+                            crate::overlay_ui::OverlayAction::ResetWallpaper,
+                            crate::fs_core::now_ms(),
+                            result,
+                        );
+                    }
+                    crate::app::SearchAction::TogglePause => {
+                        self.ui.paused = !self.ui.paused;
+                    }
+                }
+                self.ui.route = Route::Desktop;
+                result.effects.push(Effect::CloseOverlay);
+                result.redraw = true;
+                return;
             }
         }
         self.ui.route = Route::Desktop;
@@ -1487,6 +1743,70 @@ impl AppState {
                 result.effects.push(Effect::ReloadWallpaper);
                 result.redraw = true;
             }
+            OverlayAction::ToggleFocus => {
+                self.native.focus_mode = !self.native.focus_mode;
+                self.ui.drag = None;
+                if self.native.reduced_motion {
+                    self.ui.focus_alpha = self.focus_target();
+                }
+                result
+                    .effects
+                    .push(Effect::PersistNativeSettings(self.native.clone()));
+                self.toast(
+                    if self.native.focus_mode {
+                        "专注模式已开启"
+                    } else {
+                        "专注模式已关闭"
+                    },
+                    _now_ms,
+                );
+                result.redraw = true;
+            }
+            OverlayAction::CycleAccent => {
+                self.native.accent = crate::app::next_accent(self.native.accent);
+                result
+                    .effects
+                    .push(Effect::PersistNativeSettings(self.native.clone()));
+                result.redraw = true;
+            }
+            OverlayAction::EditAccent => {
+                self.ui.route = Route::TextInput;
+                self.ui.text_target = TextTarget::AccentHex;
+                self.ui.text_buffer = self
+                    .native
+                    .accent
+                    .map(|(r, g, b)| format!("{r:02X}{g:02X}{b:02X}"))
+                    .unwrap_or_default();
+                result.effects.push(Effect::FocusOverlay);
+            }
+            OverlayAction::ResetAccent => {
+                self.native.accent = None;
+                result
+                    .effects
+                    .push(Effect::PersistNativeSettings(self.native.clone()));
+                result.redraw = true;
+            }
+            OverlayAction::DismissOnboarding => {
+                self.native.onboarding_done = true;
+                result
+                    .effects
+                    .push(Effect::PersistNativeSettings(self.native.clone()));
+                self.ui.route = Route::Desktop;
+                result.effects.push(Effect::CloseOverlay);
+                result.redraw = true;
+            }
+            OverlayAction::StartOnboarding => {
+                self.native.onboarding_done = true;
+                result
+                    .effects
+                    .push(Effect::PersistNativeSettings(self.native.clone()));
+                self.ui.route = Route::Search;
+                self.ui.search_query.clear();
+                self.ui.selected_search = 0;
+                self.refresh_search_results();
+                result.effects.push(Effect::FocusOverlay);
+                result.redraw = true;
+            }
             OverlayAction::SuggestPlan => {
                 self.suggest_plan = None;
                 result
@@ -1703,6 +2023,7 @@ impl AppState {
                         done: false,
                         created: crate::fs_core::now_ms(),
                     });
+                    self.ui.todo_scroll = self.todos.len() - 1;
                     result.effects.push(Effect::SaveTodos(self.todos.clone()));
                 }
             }
@@ -1764,6 +2085,25 @@ impl AppState {
                     result
                         .effects
                         .push(Effect::PersistSettings(self.settings.clone()));
+                }
+            }
+            TextTarget::AccentHex => {
+                let raw = self.ui.text_buffer.trim().trim_start_matches('#');
+                let parsed = if raw.len() == 6 && raw.is_ascii() {
+                    u8::from_str_radix(&raw[0..2], 16)
+                        .ok()
+                        .zip(u8::from_str_radix(&raw[2..4], 16).ok())
+                        .zip(u8::from_str_radix(&raw[4..6], 16).ok())
+                } else {
+                    None
+                };
+                if let Some(((r, g), b)) = parsed {
+                    self.native.accent = Some((r, g, b));
+                    result
+                        .effects
+                        .push(Effect::PersistNativeSettings(self.native.clone()));
+                } else {
+                    self.toast("请输入 6 位 HEX，例如 0A84FF", crate::fs_core::now_ms());
                 }
             }
         }
@@ -1881,6 +2221,7 @@ impl AppState {
                         done: false,
                         created: crate::fs_core::now_ms(),
                     });
+                    self.ui.todo_scroll = self.todos.len() - 1;
                     result.effects.push(Effect::SaveTodos(self.todos.clone()));
                 }
             }
@@ -1899,6 +2240,8 @@ impl AppState {
             UiAction::DeleteTodo(index) => {
                 if index < self.todos.len() {
                     self.todos.remove(index);
+                    self.ui.todo_scroll =
+                        self.ui.todo_scroll.min(self.todos.len().saturating_sub(1));
                     result.effects.push(Effect::SaveTodos(self.todos.clone()));
                 }
             }
@@ -1975,8 +2318,10 @@ impl AppState {
         self.layout
             .cards
             .iter()
-            .filter(|(_, card)| {
-                x >= card.rect.x
+            .filter(|(surface, card)| {
+                ((!self.native.focus_mode && self.ui.focus_alpha >= 0.99)
+                    || matches!(surface, SurfaceId::Shelf | SurfaceId::Clock))
+                    && x >= card.rect.x
                     && y >= card.rect.y
                     && x <= card.rect.x + card.rect.width
                     && y <= card.rect.y + card.rect.height
@@ -2135,6 +2480,7 @@ impl AppState {
             }
             Ok(WorkerResult::TodosSaved(todos)) => {
                 self.todos = todos;
+                self.ui.todo_scroll = self.ui.todo_scroll.min(self.todos.len().saturating_sub(1));
                 self.toast("待办已保存", now_ms);
                 result.redraw = true;
             }

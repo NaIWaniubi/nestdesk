@@ -43,7 +43,10 @@ impl Palette {
 }
 
 pub fn accent_text(palette: &Palette) -> (u8, u8, u8) {
-    let accent = palette.accent;
+    readable_text_on((palette.accent.0, palette.accent.1, palette.accent.2))
+}
+
+pub fn readable_text_on(color: (u8, u8, u8)) -> (u8, u8, u8) {
     let luminance = |channel: u8| {
         let value = channel as f64 / 255.0;
         if value <= 0.04045 {
@@ -53,7 +56,7 @@ pub fn accent_text(palette: &Palette) -> (u8, u8, u8) {
         }
     };
     let light =
-        0.2126 * luminance(accent.0) + 0.7152 * luminance(accent.1) + 0.0722 * luminance(accent.2);
+        0.2126 * luminance(color.0) + 0.7152 * luminance(color.1) + 0.0722 * luminance(color.2);
     let white_contrast = 1.05 / (light + 0.05);
     let black_contrast = (light + 0.05) / 0.05;
     if white_contrast >= black_contrast {
@@ -61,6 +64,14 @@ pub fn accent_text(palette: &Palette) -> (u8, u8, u8) {
     } else {
         (0, 0, 0)
     }
+}
+
+pub fn palette_with_accent(theme: ThemeId, accent: Option<(u8, u8, u8)>) -> Palette {
+    let mut palette = palette(theme);
+    if let Some((r, g, b)) = accent {
+        palette.accent = (r, g, b, 255);
+    }
+    palette
 }
 
 pub fn palette(theme: ThemeId) -> Palette {

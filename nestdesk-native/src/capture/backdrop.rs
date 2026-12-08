@@ -523,10 +523,12 @@ fn load_wallpaper_file(path: &std::path::Path) -> Option<Pixmap> {
         WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     };
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // Match the shell's STA apartment so WIC does not create a persistent
+        // MTA decode worker pool in the UI process.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;

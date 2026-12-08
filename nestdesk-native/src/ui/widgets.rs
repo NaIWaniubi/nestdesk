@@ -532,7 +532,7 @@ fn draw_todo(ui: &mut Ui, rect: CardRect, state: &AppState, palette: &Palette) {
         add.x + 10.0,
         add.y + 6.0,
         font(15, 600),
-        rgb(palette.text),
+        crate::render::theme::readable_text_on(rgb(palette.accent)),
     );
 
     if state.todos.is_empty() {
@@ -546,8 +546,14 @@ fn draw_todo(ui: &mut Ui, rect: CardRect, state: &AppState, palette: &Palette) {
     }
 
     let limit = rect.y + rect.height - 8.0;
-    for (index, todo) in state.todos.iter().enumerate() {
-        let row = todo_row_rect(rect, index);
+    for (visible_index, (_, todo)) in state
+        .todos
+        .iter()
+        .enumerate()
+        .skip(state.ui.todo_scroll)
+        .enumerate()
+    {
+        let row = todo_row_rect(rect, visible_index);
         if row.y + row.height > limit {
             break;
         }
@@ -713,8 +719,14 @@ pub fn action_at(
             if point_in_rect(point, todo_add_rect(rect)) {
                 return Some(UiAction::RequestAddTodo);
             }
-            for index in 0..state.todos.len() {
-                let row = todo_row_rect(rect, index);
+            for (visible_index, (index, _)) in state
+                .todos
+                .iter()
+                .enumerate()
+                .skip(state.ui.todo_scroll)
+                .enumerate()
+            {
+                let row = todo_row_rect(rect, visible_index);
                 if !point_in_rect(point, row) {
                     continue;
                 }
@@ -823,6 +835,7 @@ pub fn widget_dirty_key(surface: SurfaceId, state: &AppState, now_ms: u64) -> St
             for todo in &state.todos {
                 key.push_str(&format!("|{}:{}", todo.done, todo.text));
             }
+            key.push_str(&format!("|scroll:{}", state.ui.todo_scroll));
             key
         }
         SurfaceId::Radar => {
@@ -864,8 +877,14 @@ pub fn widget_action_at(
             if point_in_rect(point, todo_add_rect(rect)) {
                 return Some(UiAction::RequestAddTodo);
             }
-            for (index, _) in state.todos.iter().enumerate() {
-                let row = todo_row_rect(rect, index);
+            for (visible_index, (index, _)) in state
+                .todos
+                .iter()
+                .enumerate()
+                .skip(state.ui.todo_scroll)
+                .enumerate()
+            {
+                let row = todo_row_rect(rect, visible_index);
                 if point_in_rect(point, row) {
                     if point.0 >= row.x + row.width - 26.0 {
                         return Some(UiAction::DeleteTodo(index));

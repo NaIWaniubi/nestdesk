@@ -183,7 +183,7 @@ impl Renderer {
             });
         }
 
-        let palette = skin::palette(input.state.theme);
+        let palette = skin::palette_with_accent(input.state.theme, input.state.native.accent);
         let blurred = self.blurred_backdrop(&input);
         if input.pointer.is_none() {
             self.paint_target(input, &palette, blurred.as_deref());
@@ -366,6 +366,36 @@ impl Renderer {
 
 use primitives::Ui;
 
+fn fade_palette(palette: &Palette, alpha: f32) -> Palette {
+    let fade = |color: (u8, u8, u8, u8)| {
+        (
+            color.0,
+            color.1,
+            color.2,
+            (color.3 as f32 * alpha.clamp(0.0, 1.0)).round() as u8,
+        )
+    };
+    Palette {
+        bg: fade(palette.bg),
+        bg_alt: fade(palette.bg_alt),
+        card: fade(palette.card),
+        text: fade(palette.text),
+        muted: fade(palette.muted),
+        dim: fade(palette.dim),
+        accent: fade(palette.accent),
+        border: fade(palette.border),
+        shelf: fade(palette.shelf),
+        bar_bg: fade(palette.bar_bg),
+        glow: fade(palette.glow),
+        shadow: fade(palette.shadow),
+        rim_top: fade(palette.rim_top),
+        rim_bottom: fade(palette.rim_bottom),
+        noise: palette.noise,
+        liquid: palette.liquid,
+        light: palette.light,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_desktop(
     pm: &mut tiny_skia::Pixmap,
@@ -391,39 +421,56 @@ fn draw_desktop(
     };
     let glass_source = blurred.or_else(|| backdrop.map(|frame| frame.pixels.as_ref()));
     for (surface, rect) in desktop_cards(state) {
-        let layer = match (glass_source, backdrop) {
-            (Some(base), Some(frame)) => {
-                let key = GlassCacheKey::new(
-                    frame.generation,
-                    base.width(),
-                    base.height(),
-                    state.theme,
-                    rect,
-                    16.0,
-                    &state.native.glass,
-                );
-                if let Some(layer) = glass_cache.get(&key) {
-                    stats.glass_cache_hits += 1;
-                    Some(layer.clone())
-                } else {
-                    let layer = Arc::new(glass::glass_card(
-                        base,
+        let alpha = if matches!(surface, SurfaceId::Shelf | SurfaceId::Clock) {
+            1.0
+        } else {
+            state.ui.focus_alpha
+        };
+        if alpha <= 0.01 {
+            continue;
+        }
+        let card_palette = if alpha >= 0.999 {
+            *palette
+        } else {
+            fade_palette(palette, alpha)
+        };
+        let layer = if alpha >= 0.999 {
+            match (glass_source, backdrop) {
+                (Some(base), Some(frame)) => {
+                    let key = GlassCacheKey::new(
+                        frame.generation,
+                        base.width(),
+                        base.height(),
+                        state.theme,
                         rect,
                         16.0,
                         &state.native.glass,
-                        palette,
-                        None,
-                    ));
-                    if glass_cache.len() >= GLASS_CACHE_LIMIT {
-                        glass_cache.clear();
-                        stats.glass_cache_evictions += 1;
+                    );
+                    if let Some(layer) = glass_cache.get(&key) {
+                        stats.glass_cache_hits += 1;
+                        Some(layer.clone())
+                    } else {
+                        let layer = Arc::new(glass::glass_card(
+                            base,
+                            rect,
+                            16.0,
+                            &state.native.glass,
+                            palette,
+                            None,
+                        ));
+                        if glass_cache.len() >= GLASS_CACHE_LIMIT {
+                            glass_cache.clear();
+                            stats.glass_cache_evictions += 1;
+                        }
+                        stats.glass_builds += 1;
+                        glass_cache.insert(key, layer.clone());
+                        Some(layer)
                     }
-                    stats.glass_builds += 1;
-                    glass_cache.insert(key, layer.clone());
-                    Some(layer)
                 }
+                _ => None,
             }
-            _ => None,
+        } else {
+            None
         };
         if let Some(layer) = &layer {
             ui.pm.draw_pixmap(
@@ -435,7 +482,14 @@ fn draw_desktop(
                 None,
             );
         } else {
-            ui.rrect(rect.x, rect.y, rect.width, rect.height, 16.0, palette.card);
+            ui.rrect(
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                16.0,
+                card_palette.card,
+            );
         }
         ui.stroke_rrect(
             rect.x,
@@ -444,12 +498,32 @@ fn draw_desktop(
             rect.height,
             16.0,
             1.0,
-            palette.border,
+            card_palette.border,
         );
         match surface {
-            SurfaceId::Shelf => crate::ui::shelf::draw_shelf(&mut ui, rect, state, palette),
-            _ => crate::ui::widgets::draw_widget_at(&mut ui, surface, rect, state, palette, now_ms),
+            SurfaceId::Shelf => crate::ui::shelf::draw_shelf(&mut ui, rect, state, &card_palette),
+            _ => crate::ui::widgets::draw_widget_at(
+                &mut ui,
+                surface,
+                rect,
+                state,
+                &card_palette,
+                now_ms,
+            ),
         }
+    }
+    if state.native.focus_mode {
+        ui.rrect(24.0, 24.0, 104.0, 30.0, 15.0, palette.accent);
+        ui.text(
+            "专注模式",
+            36.0,
+            32.0,
+            primitives::Font {
+                px: 11,
+                weight: 600,
+            },
+            crate::render::theme::accent_text(palette),
+        );
     }
     if let Some((px, py)) = pointer {
         ui.circle(
@@ -514,7 +588,7 @@ fn draw_dock(
                 px: (14.0 * scale) as i32,
                 weight: 600,
             },
-            rgb(palette.text),
+            crate::render::theme::readable_text_on(rgb(color)),
         );
         if item.running {
             ui.circle(cx, cy + radius + 3.0, 2.2, palette.glow);
@@ -551,10 +625,18 @@ fn pixel_beat_frame(route: crate::app::Route, playing: bool, now_ms: u64) -> Opt
 fn scene_key(state: &AppState, target: WindowTarget, now_ms: u64) -> String {
     use std::fmt::Write;
     let mut key = String::new();
-    let _ = write!(key, "{target:?}:{:?}", state.theme);
+    let _ = write!(
+        key,
+        "{target:?}:{:?}:{:?}",
+        state.theme, state.native.accent
+    );
     match target {
         WindowTarget::Desktop => {
-            let _ = write!(key, ":cards={:?}", state.layout.cards);
+            let _ = write!(
+                key,
+                ":focus={}:{:.3}:cards={:?}",
+                state.native.focus_mode, state.ui.focus_alpha, state.layout.cards
+            );
             for surface in [
                 SurfaceId::Shelf,
                 SurfaceId::Clock,

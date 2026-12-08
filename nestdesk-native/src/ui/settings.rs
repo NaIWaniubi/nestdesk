@@ -1,7 +1,7 @@
 //! Native settings workspace. Drawing and hit-testing share one control list so
 //! every visible button is actionable and remains keyboard-independent.
 
-use crate::app::{AppState, CardRect, SettingsTab, ThemeId};
+use crate::app::{accent_hex, next_accent, AppState, CardRect, SettingsTab, ThemeId};
 use crate::overlay_ui::OverlayAction;
 use crate::render::primitives::{Font, Ui};
 use crate::render::theme::Palette;
@@ -368,10 +368,29 @@ fn controls(state: &AppState) -> Vec<Control> {
                 state.settings.auto_watch,
             );
             push!(
-                OverlayAction::CycleTheme,
-                format!("皮肤：{}", theme_name(state.theme)),
+                OverlayAction::ToggleFocus,
+                format!("专注模式：{}", on_off(state.native.focus_mode)),
+                state.native.focus_mode,
+            );
+            let next = next_accent(state.native.accent);
+            push!(
+                OverlayAction::CycleAccent,
+                format!(
+                    "强调色：{} → {}",
+                    accent_hex(state.native.accent),
+                    accent_hex(next)
+                ),
                 false,
             );
+            push!(
+                OverlayAction::EditAccent,
+                format!(
+                    "自定义强调色：{}（点击输入 HEX）",
+                    accent_hex(state.native.accent)
+                ),
+                false,
+            );
+            push!(OverlayAction::ResetAccent, "恢复主题默认强调色", false);
             push!(OverlayAction::LaunchLegacy, "启动 legacy 版", false);
         }
     }
@@ -393,7 +412,7 @@ fn draw_details(ui: &mut Ui, state: &AppState, palette: &Palette) {
                     BODY_X + 18.0,
                     BODY_Y + 258.0,
                     font(10, 600),
-                    rgb(palette.accent),
+                    rgb(palette.text),
                 );
                 if report.missing.is_empty() {
                     ui.text(
@@ -643,7 +662,7 @@ fn draw_treemap(ui: &mut Ui, scan: &crate::disk::DiskScan, palette: &Palette) {
                 rect.x + 6.0,
                 rect.y + 6.0,
                 font(9, 600),
-                rgb(palette.text),
+                crate::render::theme::readable_text_on(rgb(color)),
             );
         }
     }

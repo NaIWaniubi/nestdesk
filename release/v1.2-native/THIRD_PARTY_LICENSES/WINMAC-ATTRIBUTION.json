@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "license": "MIT",
+  "adapted_from": "WIN MAC",
+  "copyright": "Copyright (c) 2026 Jayson Christopher Lim",
+  "source_url": "https://github.com/Maxodus126/WinMac",
+  "revision": "6cdee93e4ad1eb1f50560cfdc4c7c3dbead86e0a",
+  "files": [
+    { "path": "main.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "window_host.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "app.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "store.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "render/primitives.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "render/glass.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "capture/backdrop.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "capture/wgc.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "ui/layout.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "ui/widgets.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "shell/app_catalog.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "shell/dock.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "shell/search.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "shell/control_center.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "shell/system_controls.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "text.rs", "spdx": "MIT", "adapted_from": "WIN MAC" },
+    { "path": "native_window.rs", "spdx": "MIT", "adapted_from": "WIN MAC" }
+  ]
+}

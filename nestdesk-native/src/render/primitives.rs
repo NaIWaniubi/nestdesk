@@ -572,7 +572,7 @@ mod windows_image {
         WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     };
 
     pub(super) fn decode(bytes: &[u8], max_px: u32) -> Option<Pixmap> {
@@ -580,7 +580,9 @@ mod windows_image {
             return None;
         }
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED).ok();
+            // STA avoids WIC's persistent MTA decode workers; the shell's
+            // first COM initialization is intentionally STA for this reason.
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok();
             let factory: IWICImagingFactory =
                 CoCreateInstance(&CLSID_WICIMAGING_FACTORY, None, CLSCTX_INPROC_SERVER).ok()?;
             let stream = factory.CreateStream().ok()?;

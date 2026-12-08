@@ -5,13 +5,17 @@ Windows 桌面分区收纳 + 改装小组件 + **一键复原**（Native v2 当�
 ## Native v2（当前版本，2026-12-07）
 
 - **单进程原生 Shell**：Win32 layered windows + tiny-skia，无 WebView2/Electron；Desktop、Dock、Overlay 三个 HWND。
-- **完整原生交互**：六张桌面卡、Dock Lite、统一搜索、文本输入、Control Center、九页设置、托盘与全局快捷键。
+- **完整原生交互**：六张桌面卡、Dock Lite、命令面板 2.0、文本输入、Control Center、九页设置、托盘与全局快捷键。
+- **命令面板 2.0**：空查询直接给出常用动作；应用、桌面文件、归巢、待办与雷达分组显示，支持方向键/滚轮选择、Enter 执行、Esc 关闭；超长结果随选择滚动并显示当前范围，无结果时提供清空/关闭提示。
+- **专注模式**：`Ctrl+Alt+Shift+F` 一键淡出非必要卡片，只保留收件箱与时钟；动画期间隐藏卡片停止命中，退出后恢复原布局，偏好持久化且尊重“减少动态效果”。
 - **文件安全核心**：沿用 v0.9 的 JSONL journal、no-overwrite、copy→SHA-256→delete、跨进程锁、监听基线保护、二次确认全部复原。
 - **原生功能页**：规则/YAML、事务批次勾选复原、SHA-256 查重、squarify treemap、AI 分类确认、近 7 天周报、雷达定时调度。
-- **系统集成**：`Ctrl+Alt+N/H/Z/F`、HKCU 自启、Explorer 右键「整理到归巢」、全屏自动暂停；永不修改任务栏。
+- **系统集成**：`Ctrl+Alt+N/H/Z/F`、`Ctrl+Alt+Shift+F` 专注模式、HKCU 自启、Explorer 右键「整理到归巢」、全屏自动暂停；永不修改任务栏。
 - **媒体与真实像素频谱**：控制中心显示 Windows 当前媒体会话曲名/艺人，支持上一首、播放/暂停、下一首；播放时通过 WASAPI loopback 分析系统输出 PCM 并渲染 24 频带像素柱，暂停或关闭控制中心后停止采集。无播放会话时按钮禁用；扬声器/格式不可用时显示降级状态。频谱采集只在可见控制中心且媒体会话播放中启动。
 - **文件归档预演**：收件箱按钮、文件/URL 拖入和托盘收取都会先显示逐项计划（分类、目标路径、预计大小、重名改名或跳过原因）；预览不移动、不创建归档目录、不写 journal。确认后才调用原事务归档，取消/ESC 不改文件。
 - **视觉与交互一致性**：八主题统一选中/hover/focus 前景色，强调色上自动选择黑/白文字；设置、搜索、预演与确认按钮使用同一套状态 token。八主题正文、辅助文字和选中面对比度有自动门禁。
+- **强调色工作室**：六组预设与自定义 6 位 HEX 即时应用到桌面卡、Dock、Overlay、选中态与焦点环；Dock、待办按钮和 treemap 等真实绘制路径分别计算可读前景，非法颜色只回退该字段，不丢失其他偏好。
+- **首次启动与空态**：新安装显示可关闭的欢迎页，旧配置缺字段时不会突然强制引导；收件箱、设置与搜索空态给出真实下一步，不展示假数据。
 - **事务复原报告**：事务页显示每批字节数、最近三批摘要，以及上次复原项数、字节、改名数、剩余批次和 missing/conflict 原因；收件箱保留“撤销上批/全部复原”入口。
 - **DPI 与输入可靠性**：进程入口即启用 Per-Monitor V2，`--doctor` 报告真实系统 DPI 与物理显示器矩形；软件渲染保持 1:1 物理像素，避免 150% 缩放时裁切。鼠标消息不再重复做 `ScreenToClient`，窗口不在 `(0,0)` 时点击/悬停仍准确。
 - **只读诊断**：`nestdesk-native.exe --doctor` 输出数据目录、共享文件、journal 行数、设置解析、显示器与 DPI；不创建、修复或轮转任何数据文件。
@@ -22,6 +26,8 @@ Windows 桌面分区收纳 + 改装小组件 + **一键复原**（Native v2 当�
 ### 运行
 
 ```powershell
+.\run.bat
+# 或直接运行
 nestdesk-native/target/release/nestdesk-native.exe --ui
 nestdesk-native/target/release/nestdesk-native.exe --doctor
 nestdesk-native/target/release/nestdesk-native.exe --compat-selftest
@@ -32,15 +38,15 @@ nestdesk-native/target/release/nestdesk-native.exe --export-bundle . --data-dir 
 
 | 指标 | 实测 | 预算 |
 |---|---:|---:|
-| release exe | 1.86 MB | <10 MB |
-| 首帧 | 628 ms（5 次启动中位数） | <800 ms |
-| 稳定 Private Bytes | 55.9 MiB | <120 MB |
-| 稳定 Working Set | 73.8 MiB | <140 MB |
-| 稳定空闲 CPU | 0.311% 单核 | <1% |
+| release exe | 1.92 MB | <10 MB |
+| 首帧 | 609 ms（5 次启动中位数） | <800 ms |
+| 稳定 Private Bytes | 56.1 MiB | <120 MB |
+| 稳定 Working Set | 74.8 MiB | <140 MB |
+| 稳定空闲 CPU | 0.970% 单核 | <1% |
 | 稳定线程峰值 | 8 | <=12 |
 | 句柄 | 无单调增长（120s 窗口） | 60min 无单调增长 |
 
-验证：当前源码 `cargo test --offline --all-targets -- --test-threads=1` **220 通过 / 0 失败 / 2 个 PowerShell HTTP 集成用例默认忽略**；`cargo clippy --offline --all-targets -- -D warnings` 与 `cargo fmt --all -- --check` 通过。文件安全、兼容性与旧 release 门禁记录见 `RELEASE-v1.0-native.md`，新包证据见 `RELEASE-v1.1-native.md`。本次 WASAPI loopback 已通过 Windows API 编译和合成样本 DSP 测试；当前环境没有活动播放会话，真实硬件音频响应尚未采集验证。
+验证：当前源码 `cargo test --offline --all-targets -- --test-threads=1` **231 通过 / 0 失败 / 2 个 PowerShell HTTP 集成用例默认忽略**；`cargo clippy --offline --all-targets -- -D warnings` 与 `cargo fmt --all -- --check` 通过。文件安全、兼容性与旧 release 门禁记录见 `RELEASE-v1.0-native.md`，Phase 2–5 基线证据见 `RELEASE-v1.1-native.md`，本轮体验升级证据见 `RELEASE-v1.2-native.md`。本次 WASAPI loopback 已通过 Windows API 编译和合成样本 DSP 测试；当前环境没有活动播放会话，真实硬件音频响应尚未采集验证。
 
 ---
 
@@ -247,10 +253,13 @@ NESTDESK_DEMO=1 cargo run --bin nestdesk-app --manifest-path src-tauri/Cargo.tom
 环境变量 `NESTDESK_NOPIN=1` 可关闭桌面层钉扎（调试用）。
 
 ## 目录
+- `run.bat` — Windows 一键启动（优先 release 构建，其次 v1.2 发布包）
+- `DELIVERY.md` — 本轮交付摘要与产物索引
 - `nestdesk-native/src/` — Native v2：`app.rs` reducer、`window_host.rs` Win32 宿主、`render/` tiny-skia、`capture/` WGC、`shell/` Dock/搜索/托盘、`ui/` 九页设置
 - `nestdesk-native/tests/` — 数据兼容、journal 安全、性能预算、UI reducer/契约、core worker
 - `release/v1.0-native/` — 绿色发布目录（exe + LICENSE + NOTICE + THIRD-PARTY + THIRD_PARTY_LICENSES/）
 - `release/v1.1-native/` — Phase 2–5 基线绿色发布目录（含 manifest.json 与 measure.json；zip 与 SHA-256 独立存放）；当前源码额外包含壁纸切换/自定义扩展
+- `release/v1.2-native/` — 命令面板 2.0、专注模式、强调色工作室与首次启动引导发布目录（含 manifest.json 与 measure.json）
 - `spike/` — S0 桌面层可行性验证（零依赖裸 Win32 FFI，结论见上级 SPEC.md §7）
 - `nestdesk-app/src-tauri/src/layer.rs` — 桌面层 & 系统信息 FFI（零第三方依赖）
 - `nestdesk-app/src-tauri/src/fs_core.rs` — 归档/分类/journal/复原核心（纯 fs，可独立测试）

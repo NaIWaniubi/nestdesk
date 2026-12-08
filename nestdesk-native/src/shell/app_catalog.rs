@@ -1,6 +1,6 @@
 // shell/app_catalog.rs — AppsFolder 应用目录、图标与运行窗口。
 use std::ffi::c_void;
-use std::rc::Rc;
+use std::sync::Arc;
 use tiny_skia::Pixmap;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub struct AppEntry {
     pub name: String,
     pub spec: String,
-    pub icon: Option<Rc<Pixmap>>,
+    pub icon: Option<Arc<Pixmap>>,
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +35,8 @@ pub struct AppWindow {
 
 pub fn refresh() -> Result<Vec<AppEntry>, String> {
     unsafe {
+        // Shell AppsFolder APIs require MTA. cached() runs this on a short-lived
+        // worker so the UI thread stays STA for WIC wallpaper decoding.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let desktop = SHGetDesktopFolder().map_err(|e| e.to_string())?;
         let path = SHGetKnownFolderPath(&FOLDERID_AppsFolder, Default::default(), None)
@@ -80,7 +82,7 @@ pub fn refresh() -> Result<Vec<AppEntry>, String> {
                 out.push(AppEntry {
                     name,
                     spec,
-                    icon: icon.map(Rc::new),
+                    icon: icon.map(Arc::new),
                 });
             }
             CoTaskMemFree(Some(id as *const c_void));
@@ -235,7 +237,14 @@ pub fn cached() -> Vec<AppEntry> {
     APPS.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.is_none() {
-            *cache = Some(refresh().unwrap_or_default());
+            let apps = std::thread::Builder::new()
+                .name("apps-folder-enum".into())
+                .spawn(refresh)
+                .ok()
+                .and_then(|handle| handle.join().ok())
+                .and_then(|result| result.ok())
+                .unwrap_or_default();
+            *cache = Some(apps);
         }
         cache.clone().unwrap_or_default()
     })

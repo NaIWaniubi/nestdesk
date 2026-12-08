@@ -113,6 +113,7 @@ pub enum Hotkey {
     ToggleSurfaces,
     UndoLast,
     OpenSearch,
+    ToggleFocus,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

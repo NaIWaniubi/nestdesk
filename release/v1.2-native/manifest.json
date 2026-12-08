@@ -1,0 +1,90 @@
+﻿{
+    "schema_version":  1,
+    "product":  "NestDesk Native",
+    "version":  "v1.2-native",
+    "built_at_utc":  "2026-12-07T11:39:02.3462049+00:00",
+    "executable":  "nestdesk-native.exe",
+    "executable_sha256":  "cc037054a958d8a2b2e81578cba2794dc53f6ef3094b93e705eca7f0eebae418",
+    "files":  [
+                  {
+                      "path":  "evidence/DELIVERY.md",
+                      "bytes":  1597,
+                      "sha256":  "b569e7cb16402449198cf6d12eec7f8369e4b061dbf69d10c0c8e0f1aeb12274"
+                  },
+                  {
+                      "path":  "evidence/focus.png",
+                      "bytes":  31892,
+                      "sha256":  "ba3982194f5049aec66ac6fdcd11749ce5bd7210b0a91ea826f3af2b48b0d5ed"
+                  },
+                  {
+                      "path":  "evidence/search.png",
+                      "bytes":  31516,
+                      "sha256":  "d5d8bebbbe80d84cb142fd9c3c5dd578ceee6d7f7dc5458577dc0bf86e0e10e5"
+                  },
+                  {
+                      "path":  "evidence/settings.png",
+                      "bytes":  23133,
+                      "sha256":  "eb13fceea2b513f64e75858911cec12d36f70334dc6c44956940897a60b84fd3"
+                  },
+                  {
+                      "path":  "evidence/SMOKE_REPORT.md",
+                      "bytes":  1652,
+                      "sha256":  "caea9d02c79707cdb472ac87a1c187b23c87740f6fc04fdbe8ef255945a95019"
+                  },
+                  {
+                      "path":  "evidence/TEST_REPORT.md",
+                      "bytes":  2453,
+                      "sha256":  "e49956d3887d7c0ed645ee7bd769a8566ba98bf3533872c58725758aed335e7a"
+                  },
+                  {
+                      "path":  "evidence/welcome.png",
+                      "bytes":  21172,
+                      "sha256":  "2e1a014d159fd465fa6fd3dd38f85b993b3eb79db22ce9c2059065d0e5968682"
+                  },
+                  {
+                      "path":  "LICENSE",
+                      "bytes":  1078,
+                      "sha256":  "1717add2f5c34b061f847066374b05924089b50f8f7440ee130fad1364e552de"
+                  },
+                  {
+                      "path":  "measure.json",
+                      "bytes":  12449,
+                      "sha256":  "987b5fed1fc6a3ae07857ad09621fcef0bd90b8eda77d39e196f5adce1f0230b"
+                  },
+                  {
+                      "path":  "nestdesk-native.exe",
+                      "bytes":  2010624,
+                      "sha256":  "cc037054a958d8a2b2e81578cba2794dc53f6ef3094b93e705eca7f0eebae418"
+                  },
+                  {
+                      "path":  "NOTICE",
+                      "bytes":  658,
+                      "sha256":  "dac0eec8378cf1645ed4b90dabd39e709cd1aa9b5fb3bd694380b93d07504be3"
+                  },
+                  {
+                      "path":  "RELEASE-NOTES.md",
+                      "bytes":  3251,
+                      "sha256":  "3cd5b527fc92ef49dd9c926930ce9220137a41328a625a74d5c9610c8de7f676"
+                  },
+                  {
+                      "path":  "THIRD_PARTY_LICENSES/NOTICE.txt",
+                      "bytes":  342,
+                      "sha256":  "f8909138eabe419ba9ba5d7e778d18c02385b72016c76d4853af0bb6c5822d42"
+                  },
+                  {
+                      "path":  "THIRD_PARTY_LICENSES/WINMAC-ATTRIBUTION.json",
+                      "bytes":  1566,
+                      "sha256":  "2fac41e27548086de9b0158438040fb9c1363044cd238494c3de00c7818690cd"
+                  },
+                  {
+                      "path":  "THIRD_PARTY_LICENSES/WinMac-MIT.txt",
+                      "bytes":  1079,
+                      "sha256":  "964b64c8e748531caddbd7e495edac3b0aa17d7193cc2d3388727a60ce105642"
+                  },
+                  {
+                      "path":  "THIRD-PARTY.md",
+                      "bytes":  2064,
+                      "sha256":  "f35021b3224e77ccce28f28d3830094f0b455208403ac1f32028eda3b3fecf78"
+                  }
+              ]
+}

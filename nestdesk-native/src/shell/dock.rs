@@ -1,7 +1,7 @@
 // shell/dock.rs — Dock Lite 模型：cosine 放大、running dots、命中测试。
 use super::app_catalog::{AppEntry, AppWindow};
 use crate::app::CardRect;
-use std::rc::Rc;
+use std::sync::Arc;
 use tiny_skia::Pixmap;
 
 #[derive(Clone, Debug)]
@@ -9,7 +9,7 @@ pub struct DockItem {
     pub key: String,
     pub name: String,
     pub launch: String,
-    pub icon: Option<Rc<Pixmap>>,
+    pub icon: Option<Arc<Pixmap>>,
     pub running: bool,
 }
 

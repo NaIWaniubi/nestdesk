@@ -100,6 +100,7 @@ const TIMER_REPIN_MS: u32 = 2000;
 const ANIMATION_INTERVAL_MS: u64 = 16;
 const MOD_ALT: u32 = 0x0001;
 const MOD_CONTROL: u32 = 0x0002;
+const MOD_SHIFT: u32 = 0x0004;
 const VK_N: u32 = 0x4E;
 const VK_H: u32 = 0x48;
 const VK_Z: u32 = 0x5A;
@@ -627,6 +628,7 @@ impl WindowHost {
             let _ = RegisterHotKey(host.desktop, 2, MOD_CONTROL | MOD_ALT, VK_H);
             let _ = RegisterHotKey(host.desktop, 3, MOD_CONTROL | MOD_ALT, VK_Z);
             let _ = RegisterHotKey(host.desktop, 4, MOD_CONTROL | MOD_ALT, VK_F);
+            let _ = RegisterHotKey(host.desktop, 5, MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F);
         }
 
         while host.msg_rx.try_recv().is_ok() {}
@@ -1217,7 +1219,7 @@ impl WindowHost {
             }
         }
         if !self.desktop.is_null() {
-            for id in 1..=4 {
+            for id in 1..=5 {
                 let _ = UnregisterHotKey(self.desktop, id);
             }
         }
@@ -2096,6 +2098,7 @@ fn hotkey_from_id(id: usize) -> Option<crate::messages::Hotkey> {
         2 => Some(crate::messages::Hotkey::ToggleSurfaces),
         3 => Some(crate::messages::Hotkey::UndoLast),
         4 => Some(crate::messages::Hotkey::OpenSearch),
+        5 => Some(crate::messages::Hotkey::ToggleFocus),
         _ => None,
     }
 }

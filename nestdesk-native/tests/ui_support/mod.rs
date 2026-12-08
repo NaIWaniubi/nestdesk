@@ -88,6 +88,12 @@ pub mod overlay_ui {
         CycleWallpaper,
         PickWallpaper,
         ResetWallpaper,
+        ToggleFocus,
+        CycleAccent,
+        EditAccent,
+        ResetAccent,
+        DismissOnboarding,
+        StartOnboarding,
         SuggestPlan,
         ApplyPlan,
         AddRuleGroup,
@@ -384,6 +390,29 @@ pub mod app {
         }
     }
 
+    pub const ACCENT_PRESETS: [(u8, u8, u8); 6] = [
+        (10, 132, 255),
+        (24, 210, 176),
+        (124, 92, 255),
+        (255, 74, 160),
+        (255, 157, 92),
+        (255, 212, 0),
+    ];
+
+    pub fn next_accent(current: Option<(u8, u8, u8)>) -> Option<(u8, u8, u8)> {
+        let index = current
+            .and_then(|color| ACCENT_PRESETS.iter().position(|preset| *preset == color))
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        Some(ACCENT_PRESETS[index % ACCENT_PRESETS.len()])
+    }
+
+    pub fn accent_hex(color: Option<(u8, u8, u8)>) -> String {
+        color
+            .map(|(r, g, b)| format!("#{r:02X}{g:02X}{b:02X}"))
+            .unwrap_or_else(|| "默认".into())
+    }
+
     #[derive(Clone, Debug)]
     pub struct NativeSettings {
         pub schema_version: u32,
@@ -392,6 +421,9 @@ pub mod app {
         pub search: SearchSettings,
         pub reduced_motion: bool,
         pub wallpaper: WallpaperSettings,
+        pub accent: Option<(u8, u8, u8)>,
+        pub focus_mode: bool,
+        pub onboarding_done: bool,
     }
 
     impl Default for NativeSettings {
@@ -418,6 +450,9 @@ pub mod app {
                 },
                 reduced_motion: false,
                 wallpaper: WallpaperSettings::default(),
+                accent: None,
+                focus_mode: false,
+                onboarding_done: true,
             }
         }
     }
@@ -482,6 +517,8 @@ pub mod app {
         pub shelf_expanded: HashSet<String>,
         pub toast: Option<Toast>,
         pub settings_tab: SettingsTab,
+        pub focus_alpha: f32,
+        pub todo_scroll: usize,
     }
 
     impl Default for UiState {
@@ -490,6 +527,8 @@ pub mod app {
                 shelf_expanded: HashSet::new(),
                 toast: None,
                 settings_tab: SettingsTab::Desktop,
+                focus_alpha: 1.0,
+                todo_scroll: 0,
             }
         }
     }
@@ -772,6 +811,10 @@ pub mod render {
         pub use super::Palette;
 
         pub fn accent_text(palette: &Palette) -> (u8, u8, u8) {
+            readable_text_on((palette.accent.0, palette.accent.1, palette.accent.2))
+        }
+
+        pub fn readable_text_on(color: (u8, u8, u8)) -> (u8, u8, u8) {
             let luminance = |channel: u8| {
                 let value = channel as f64 / 255.0;
                 if value <= 0.04045 {
@@ -780,9 +823,9 @@ pub mod render {
                     ((value + 0.055) / 1.055).powf(2.4)
                 }
             };
-            let light = 0.2126 * luminance(palette.accent.0)
-                + 0.7152 * luminance(palette.accent.1)
-                + 0.0722 * luminance(palette.accent.2);
+            let light = 0.2126 * luminance(color.0)
+                + 0.7152 * luminance(color.1)
+                + 0.0722 * luminance(color.2);
             if 1.05 / (light + 0.05) >= (light + 0.05) / 0.05 {
                 (255, 255, 255)
             } else {

@@ -39,6 +39,12 @@ impl CompositionCpuMetrics {
 }
 
 pub fn run_ui(args: &[String]) -> Result<(), String> {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    // Main-thread COM is STA for WIC and system controls. AppsFolder Shell
+    // enumeration runs separately on its own short-lived MTA worker.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
     let data_dir =
         PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into())).join("NestDesk");
     let store = Store::new(data_dir);
@@ -65,6 +71,9 @@ pub fn run_ui(args: &[String]) -> Result<(), String> {
             }
             _ => {}
         }
+    }
+    if state.ui.route == crate::app::Route::Search {
+        state.refresh_search_results();
     }
     let native = state.native.clone();
     let mut layout = state.layout.clamped();
@@ -341,15 +350,16 @@ pub fn run_ui(args: &[String]) -> Result<(), String> {
         host.set_animating(
             !state.ui.paused
                 && !state.ui.auto_paused
-                && state.ui.route == crate::app::Route::ControlCenter
-                && state.ui.control_center.audio_available == Some(true)
-                && state
-                    .ui
-                    .control_center
-                    .media
-                    .as_ref()
-                    .map(|media| media.playing)
-                    .unwrap_or(false),
+                && (state.is_animating()
+                    || (state.ui.route == crate::app::Route::ControlCenter
+                        && state.ui.control_center.audio_available == Some(true)
+                        && state
+                            .ui
+                            .control_center
+                            .media
+                            .as_ref()
+                            .map(|media| media.playing)
+                            .unwrap_or(false))),
         );
 
         if let Some(t) = last_moved_save {

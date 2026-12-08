@@ -1,5 +1,7 @@
 //! Native overlay routes: Search, TextInput, ControlCenter and Settings.
-use crate::app::{AppState, CardRect, Route, SettingsTab, TextTarget};
+use crate::app::{
+    AppState, CardRect, Route, SearchResult, SearchResultKind, SettingsTab, TextTarget,
+};
 use crate::render::primitives::{Font, Ui};
 use crate::render::theme::Palette;
 use crate::ui::layout::point_in_rect;
@@ -43,6 +45,12 @@ pub enum OverlayAction {
     CycleWallpaper,
     PickWallpaper,
     ResetWallpaper,
+    ToggleFocus,
+    CycleAccent,
+    EditAccent,
+    ResetAccent,
+    DismissOnboarding,
+    StartOnboarding,
     SuggestPlan,
     ApplyPlan,
     AddRuleGroup,
@@ -101,6 +109,7 @@ pub fn draw_overlay(ui: &mut Ui, state: &AppState, palette: &Palette, now_ms: u6
         Route::ControlCenter => draw_control_center(ui, state, palette, now_ms),
         Route::IngestPreview => draw_ingest_preview(ui, state, palette),
         Route::Settings => draw_settings(ui, state, palette),
+        Route::Welcome => draw_welcome(ui, state, palette),
         Route::Desktop => {}
     }
 }
@@ -165,17 +174,34 @@ fn draw_search(ui: &mut Ui, state: &AppState, palette: &Palette) {
             font(12, 400),
             rgb(palette.muted),
         );
+        ui.text(
+            "Backspace 清空    ·    Esc 关闭",
+            28.0,
+            166.0,
+            font(10, 400),
+            rgb(palette.muted),
+        );
         return;
     }
-    let mut y = 132.0;
-    for (index, result) in state.ui.search_results.iter().take(9).enumerate() {
+    let view = search_view(&state.ui.search_results, state.ui.selected_search);
+    for (kind, y) in &view.headers {
+        ui.text(
+            result_group(kind.clone()),
+            32.0,
+            *y,
+            font(9, 600),
+            rgb(palette.text),
+        );
+    }
+    for (index, y) in &view.rows {
+        let result = &state.ui.search_results[*index];
         let row = CardRect {
             x: 28.0,
-            y,
+            y: *y,
             width: 704.0,
-            height: 42.0,
+            height: 38.0,
         };
-        let selected = index == state.ui.selected_search;
+        let selected = *index == state.ui.selected_search;
         let hovered = state
             .overlay_pointer
             .is_some_and(|point| point_in_rect(point, row));
@@ -204,18 +230,223 @@ fn draw_search(ui: &mut Ui, state: &AppState, palette: &Palette) {
         ui.text(
             &result.title,
             row.x + 12.0,
-            row.y + 7.0,
+            row.y + 6.0,
             font(12, 600),
             title_color,
         );
         ui.text(
             &result.subtitle,
             row.x + 12.0,
-            row.y + 24.0,
+            row.y + 22.0,
             font(9, 400),
             subtitle_color,
         );
-        y += 46.0;
+    }
+    let hint = if view.hidden {
+        match (view.rows.first(), view.rows.last()) {
+            (Some((first, _)), Some((last, _))) => format!(
+                "显示 {}-{} / 共 {} · ↑↓ 选择 · Enter 打开 · 输入以缩小范围",
+                first + 1,
+                last + 1,
+                state.ui.search_results.len()
+            ),
+            _ => "输入以缩小范围".into(),
+        }
+    } else {
+        "↑↓ 选择 · Enter 打开 · Esc 关闭".into()
+    };
+    ui.text(&hint, 28.0, 518.0, font(9, 400), rgb(palette.muted));
+}
+
+fn result_group(kind: SearchResultKind) -> &'static str {
+    match kind {
+        SearchResultKind::Action => "常用动作",
+        SearchResultKind::App => "应用",
+        SearchResultKind::File => "桌面文件",
+        SearchResultKind::NestFile => "归巢分组",
+        SearchResultKind::Todo => "待办",
+        SearchResultKind::Radar => "资讯雷达",
+    }
+}
+
+pub struct SearchView {
+    pub rows: Vec<(usize, f32)>,
+    pub headers: Vec<(SearchResultKind, f32)>,
+    pub hidden: bool,
+}
+
+enum SearchEntry {
+    Header(SearchResultKind, f32, f32),
+    Row(usize, f32, f32),
+}
+
+pub fn search_view(results: &[SearchResult], selected: usize) -> SearchView {
+    let mut entries = Vec::new();
+    let mut y = 148.0;
+    let mut previous = None;
+    for (index, result) in results.iter().enumerate() {
+        if previous.as_ref() != Some(&result.kind) {
+            let has_previous = previous.is_some();
+            if has_previous {
+                y += 13.0;
+            }
+            entries.push(SearchEntry::Header(
+                result.kind.clone(),
+                y,
+                if has_previous { 28.0 } else { 15.0 },
+            ));
+            y += 15.0;
+            previous = Some(result.kind.clone());
+        }
+        entries.push(SearchEntry::Row(index, y, 38.0));
+        y += 38.0;
+    }
+    if entries.is_empty() {
+        return SearchView {
+            rows: Vec::new(),
+            headers: Vec::new(),
+            hidden: false,
+        };
+    }
+
+    let selected_entry = entries
+        .iter()
+        .position(|entry| matches!(entry, SearchEntry::Row(index, _, _) if *index == selected))
+        .unwrap_or(0);
+    let viewport_height = 514.0 - 148.0;
+    let mut start = selected_entry;
+    let mut used = match &entries[start] {
+        SearchEntry::Header(_, _, height) | SearchEntry::Row(_, _, height) => *height,
+    };
+    while start > 0 {
+        let height = match &entries[start - 1] {
+            SearchEntry::Header(_, _, height) | SearchEntry::Row(_, _, height) => *height,
+        };
+        if used + height > viewport_height {
+            break;
+        }
+        start -= 1;
+        used += height;
+    }
+    let offset = match &entries[start] {
+        SearchEntry::Header(_, y, _) | SearchEntry::Row(_, y, _) => y - 148.0,
+    };
+    let mut end = start;
+    let mut visible_height = 0.0;
+    while end < entries.len() {
+        let height = match &entries[end] {
+            SearchEntry::Header(_, _, height) | SearchEntry::Row(_, _, height) => *height,
+        };
+        if visible_height + height > viewport_height {
+            break;
+        }
+        visible_height += height;
+        end += 1;
+    }
+    let mut rows = Vec::new();
+    let mut headers = Vec::new();
+    for entry in &entries[start..end] {
+        match entry {
+            SearchEntry::Header(kind, y, _) => headers.push((kind.clone(), y - offset)),
+            SearchEntry::Row(index, y, _) => rows.push((*index, y - offset)),
+        }
+    }
+    SearchView {
+        rows,
+        headers,
+        hidden: start > 0 || end < entries.len(),
+    }
+}
+
+fn draw_welcome(ui: &mut Ui, state: &AppState, palette: &Palette) {
+    ui.text("NestDesk", 48.0, 60.0, font(34, 700), rgb(palette.text));
+    ui.text(
+        "让桌面归位，让注意力留给自己。",
+        50.0,
+        112.0,
+        font(15, 400),
+        rgb(palette.muted),
+    );
+    let cards = [
+        (48.0, 174.0, "01  收取", "先预演，再归档；每一步都可复原。"),
+        (
+            282.0,
+            174.0,
+            "02  专注",
+            "一键隐去干扰，只留下收件箱与时钟。",
+        ),
+        (
+            516.0,
+            174.0,
+            "03  表达",
+            "八套皮肤、动态壁纸与自定义强调色。",
+        ),
+    ];
+    for (x, y, title, body) in cards {
+        ui.rrect(x, y, 196.0, 150.0, 16.0, palette.shelf);
+        ui.stroke_rrect(x, y, 196.0, 150.0, 16.0, 1.0, palette.border);
+        ui.text(title, x + 16.0, y + 18.0, font(14, 700), rgb(palette.text));
+        let mut line_y = y + 56.0;
+        let chars: Vec<char> = body.chars().collect();
+        for chunk in chars.chunks(9) {
+            let text: String = chunk.iter().collect();
+            ui.text(&text, x + 16.0, line_y, font(10, 400), rgb(palette.text));
+            line_y += 20.0;
+        }
+    }
+    ui.text(
+        "Ctrl + Alt + F 打开命令面板    ·    Ctrl + Alt + Shift + F 切换专注",
+        48.0,
+        370.0,
+        font(11, 400),
+        rgb(palette.muted),
+    );
+    let start = CardRect {
+        x: 48.0,
+        y: 438.0,
+        width: 220.0,
+        height: 52.0,
+    };
+    let dismiss = CardRect {
+        x: 282.0,
+        y: 438.0,
+        width: 180.0,
+        height: 52.0,
+    };
+    for (rect, label, primary) in [(start, "开始使用", true), (dismiss, "稍后再说", false)]
+    {
+        ui.rrect(
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            12.0,
+            if primary {
+                palette.accent
+            } else {
+                palette.shelf
+            },
+        );
+        ui.text(
+            label,
+            rect.x + 16.0,
+            rect.y + 17.0,
+            font(12, 600),
+            if primary {
+                crate::render::theme::accent_text(palette)
+            } else {
+                rgb(palette.text)
+            },
+        );
+    }
+    if state.snapshot.desktop_files == 0 {
+        ui.text(
+            "你的桌面已就绪。首次引导只显示一次。",
+            48.0,
+            516.0,
+            font(9, 400),
+            rgb(palette.muted),
+        );
     }
 }
 
@@ -228,6 +459,7 @@ fn draw_text_input(ui: &mut Ui, state: &AppState, palette: &Palette, now_ms: u64
         TextTarget::RadarFeed => "新增资讯来源（RSS/Atom/JSON URL）",
         TextTarget::AiBaseUrl => "修改 AI API 地址",
         TextTarget::AiModel => "修改 AI 模型名称",
+        TextTarget::AccentHex => "自定义强调色（6 位 HEX，可带 #）",
     };
     ui.text(title, 28.0, 22.0, font(22, 600), rgb(palette.text));
     let body = CardRect {
@@ -1190,20 +1422,19 @@ fn media_transport_action(point: (f32, f32), available: bool) -> Option<OverlayA
 
 pub fn action_at(state: &AppState, point: (f32, f32)) -> Option<OverlayAction> {
     match state.ui.route {
-        Route::Search => {
-            for index in 0..state.ui.search_results.len().min(9) {
+        Route::Search => search_view(&state.ui.search_results, state.ui.selected_search)
+            .rows
+            .into_iter()
+            .find_map(|(index, y)| {
                 let row = CardRect {
                     x: 28.0,
-                    y: 132.0 + index as f32 * 46.0,
+                    y,
                     width: 704.0,
-                    height: 42.0,
+                    height: 38.0,
                 };
-                if point_in_rect(point, row) {
-                    return Some(OverlayAction::SelectSearch(index));
-                }
-            }
-            None
-        }
+                point_in_rect(point, row).then_some(OverlayAction::SelectSearch(index))
+            }),
+        Route::Welcome => welcome_action_at(point),
         Route::TextInput => {
             if point.1 >= 500.0 {
                 Some(OverlayAction::SaveText)
@@ -1325,6 +1556,32 @@ pub fn action_at(state: &AppState, point: (f32, f32)) -> Option<OverlayAction> {
         }
         Route::Settings => crate::ui::settings::action_at(state, point),
         Route::Desktop => None,
+    }
+}
+
+fn welcome_action_at(point: (f32, f32)) -> Option<OverlayAction> {
+    if point_in_rect(
+        point,
+        CardRect {
+            x: 48.0,
+            y: 438.0,
+            width: 220.0,
+            height: 52.0,
+        },
+    ) {
+        Some(OverlayAction::StartOnboarding)
+    } else if point_in_rect(
+        point,
+        CardRect {
+            x: 282.0,
+            y: 438.0,
+            width: 180.0,
+            height: 52.0,
+        },
+    ) {
+        Some(OverlayAction::DismissOnboarding)
+    } else {
+        None
     }
 }
 

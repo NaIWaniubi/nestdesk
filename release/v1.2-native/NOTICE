@@ -1,0 +1,17 @@
+NestDesk Native
+Copyright (c) 2026 NestDesk contributors
+Licensed under the MIT License. See LICENSE.
+
+NestDesk Native shell, backdrop capture, rendering primitives, Dock Lite,
+Search and Control Center contain code adapted from WIN MAC.
+
+Copyright (c) 2026 Jayson Christopher Lim
+Licensed under the MIT License.
+Source: https://github.com/Maxodus126/WinMac
+Revision: 6cdee93e4ad1eb1f50560cfdc4c7c3dbead86e0a
+
+The WinMac MIT license is reproduced byte-for-byte in
+THIRD_PARTY_LICENSES/WinMac-MIT.txt. Per-file attribution is recorded in
+THIRD_PARTY_LICENSES/WINMAC-ATTRIBUTION.json.
+
+Third-party dependencies and their licenses are listed in THIRD-PARTY.md.

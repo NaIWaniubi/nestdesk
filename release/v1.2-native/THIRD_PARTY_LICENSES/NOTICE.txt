@@ -1,0 +1,8 @@
+NestDesk Native — Third Party Notices
+
+The native WGC backdrop implementation contains portions derived from WinMac:
+https://github.com/Maxodus126/WinMac
+Copyright (c) 2026 Jayson Christopher Lim
+Licensed under the MIT License; see WinMac-MIT.txt.
+
+The GDI text rasterization and layered DIB surface techniques are also informed by WinMac.

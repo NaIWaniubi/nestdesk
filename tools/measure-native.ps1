@@ -182,7 +182,9 @@ try {
     $measureData = Join-Path $script:MeasureProfile 'NestDesk'
     [void][System.IO.Directory]::CreateDirectory($measureData)
     $safeSettings = '{"groups":[{"name":"图片","exts":["png"]}],"alpha":{"shelf":254},"auto_watch":false,"radar":{"enabled":false,"interval_min":60,"feeds":[],"keywords":[]},"ai":{"base_url":"http://127.0.0.1:3065","api_key":"","model":"gpt-4o-mini"}}'
+    $safeNativeSettings = '{"schema_version":2,"onboarding_done":true,"focus_mode":false,"accent":null,"wallpaper":{"preset":"system","custom_path":null}}'
     [System.IO.File]::WriteAllText((Join-Path $measureData 'settings.json'), $safeSettings, (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText((Join-Path $measureData 'native-settings.json'), $safeNativeSettings, (New-Object System.Text.UTF8Encoding($false)))
 
     function Start-NativeMeasurementProcess {
         param([string[]]$Arguments)

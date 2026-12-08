@@ -114,6 +114,12 @@ mod overlay_ui {
         CycleWallpaper,
         PickWallpaper,
         ResetWallpaper,
+        ToggleFocus,
+        CycleAccent,
+        EditAccent,
+        ResetAccent,
+        DismissOnboarding,
+        StartOnboarding,
         SuggestPlan,
         ApplyPlan,
         AddRuleGroup,
@@ -141,6 +147,9 @@ mod overlay_ui {
         ToggleAutostart,
         ToggleContextMenu,
         LaunchLegacy,
+    }
+    pub fn visible_search_limit(results: &[crate::app::SearchResult]) -> usize {
+        results.len()
     }
     pub fn action_at(_state: &AppState, _point: (f32, f32)) -> Option<OverlayAction> {
         None
